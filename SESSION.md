@@ -1,0 +1,1 @@
+- `check-config` setzt derzeit ohne `RULER_LENGTH_CM` implizit 50 cm. Vor dem Geometrie-PoC fehlende und ausdrücklich gesetzte Referenzlänge unterscheiden, damit bei unlesbarer Skala keine scheinbar gemessenen Maße entstehen.

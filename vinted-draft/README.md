@@ -22,4 +22,14 @@ Der vollständige [Modulplan](ARCHITEKTUR.md) trennt die geplanten Verantwortlic
 - `src/lib.rs`, `src/config.rs`: wiederverwendbarer Core mit validierter Konfiguration.
 - `tests/config.rs`: isolierte CLI-Tests ohne lokale Schlüssel oder Netzwerk.
 
-Im nächsten PoC soll ein Vision-Adapter Boxen liefern; ein separater Geometrie-/Crop-Schritt soll ohne Anbieter testbar bleiben. Box-Breite und -Höhe sind Außenmaße, keine Brustweite oder Innenbeinlänge. Browser, Texterstellung und Orchestratoren sind bewusst noch nicht implementiert.
+### PoC 1a: Offline-Messung und Zuschnitt
+
+Voraussetzung für Crop und Tests: ImageMagick 7 (`magick` im PATH). Im Paketordner lässt sich der Bildschritt ohne API und mit synthetischem Foto durchspielen:
+
+```sh
+mkdir -p ../tmp
+magick -size 100x100 xc:white -fill gray -draw 'rectangle 0,0 99,9' -fill blue -draw 'rectangle 5,12 84,91' ../tmp/sample.png
+cargo run --example replay_crop -- ../tmp/sample.png ../tmp/crop.png 0,0,100,10 5,12,85,92 10,5,10 70,5,40
+```
+
+Nach den Pfaden folgen Zollstock- und Kleidungsbox (`links,oben,rechts,unten`, Enden exklusiv), dann zwei Skalenstriche (`x,y,cm`). Alle Koordinaten beziehen sich auf das aufrecht orientierte Bild. Erwartung: ca. 40 × 40 cm Außenmaße und ein 100 × 90 px großes PNG. Bestehende Ausgaben werden nicht überschrieben. Die Skalenwerte sind hier **Testdaten**, keine OCR-Ergebnisse; `RULER_LENGTH_CM` wird nicht verwendet. Browser, Texterstellung und Orchestratoren sind noch nicht implementiert.

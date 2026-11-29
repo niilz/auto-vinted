@@ -1,6 +1,6 @@
 # Modulplan für `vinted-draft`
 
-**Stand Meilenstein 1:** Nur `main.rs`, `lib.rs` und `config.rs` existieren. Die übrigen Pfade unten sind Entwurfsentscheidungen, keine implementierten Features. Sie werden mit ihrem jeweiligen PoC angelegt; insbesondere gibt es noch kein `create`.
+**Stand PoC 1a:** Neben `main.rs`, `lib.rs` und `config.rs` existieren `geometry.rs` und `images.rs` für die Offline-Auswertung vorgegebener Erkennungen. Weitere Pfade unten sind Entwurfsentscheidungen, keine implementierten Features. Sie werden mit ihrem jeweiligen PoC angelegt; insbesondere gibt es noch kein `create`.
 
 | Modul unter `src/` | Eingang → Ergebnis und Zuständigkeit |
 | --- | --- |

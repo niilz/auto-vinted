@@ -1,13 +1,17 @@
 //! One overview photo in, reusable observations out. No browser actions or measurements.
 use crate::classification::{Decision, Warning, classify};
+use crate::images::load_oriented;
+use image::{codecs::jpeg::JpegEncoder, imageops::FilterType};
 use serde::Serialize;
-use std::{fs::File, path::Path, process::Command};
+use std::path::Path;
 use typesafe::{
     BoxQuestion, Choice, Image, Noul, Questions, SystemOneResponse, blocking::Client, json,
 };
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 pub const MODEL: &str = "jev-1.14.0";
+const MIN_UPLOAD_EDGE: u32 = 280;
+const MAX_UPLOAD_EDGE: u32 = 1568;
 
 #[derive(Serialize)]
 pub struct Analysis {
@@ -23,51 +27,30 @@ pub struct Analysis {
     warnings: Vec<String>,
 }
 
-fn dimensions(line: &[u8]) -> Result<[u32; 2], Error> {
-    let (w, h) = std::str::from_utf8(line)?
-        .split_once(' ')
-        .ok_or("Ungültige Bildgröße")?;
-    Ok([w.parse()?, h.parse()?])
-}
-
-/// Produce both dimensions and the sanitized payload from the same decoded frame.
-/// Passing photo bytes on stdin also keeps file paths out of ImageMagick expressions.
+/// Produce both oriented original dimensions and a metadata-free upload JPEG
+/// from the same decoded frame.
 fn prepare(photo: &Path) -> Result<([u32; 2], Image), Error> {
-    let image = Command::new("magick")
-        .args([
-            "-[0]",
-            "-auto-orient",
-            "-format",
-            "%w %h\\n",
-            "-write",
-            "info:-",
-            "-resize",
-            "1568x1568>",
-            "-write",
-            "info:-",
-            "-strip",
-            "-quality",
-            "88",
-            "jpeg:-",
-        ])
-        .stdin(File::open(photo)?)
-        .output()?;
-    if !image.status.success() {
-        return Err("Foto konnte nicht gelesen werden (ImageMagick)".into());
-    }
-    let mut parts = image.stdout.splitn(3, |&b| b == b'\n');
-    let original = dimensions(parts.next().unwrap_or_default())?;
-    let upload = dimensions(parts.next().unwrap_or_default())?;
-    if upload.iter().any(|d| !(280..=1568).contains(d)) {
+    let image = load_oriented(photo)?;
+    let original = [image.width(), image.height()];
+    // Shrink large photos proportionally to fit within MAX_UPLOAD_EDGE, but never upscale smaller ones.
+    let upload = if original[0] > MAX_UPLOAD_EDGE || original[1] > MAX_UPLOAD_EDGE {
+        image.resize(MAX_UPLOAD_EDGE, MAX_UPLOAD_EDGE, FilterType::CatmullRom)
+    } else {
+        image
+    };
+    if [upload.width(), upload.height()]
+        .iter()
+        .any(|d| !(MIN_UPLOAD_EDGE..=MAX_UPLOAD_EDGE).contains(d))
+    {
         return Err(
             "Übersichtsbild nach Skalierung zu klein oder zu schmal (mindestens 280 px je Seite)"
                 .into(),
         );
     }
-    Ok((
-        original,
-        Image::from_bytes(parts.next().unwrap_or_default())?,
-    ))
+    // Encoding through a fresh JpegEncoder drops EXIF, XMP, and comment segments automatically.
+    let mut jpeg = Vec::new();
+    upload.write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, 88))?;
+    Ok((original, Image::from_bytes(&jpeg)?))
 }
 
 fn localized(

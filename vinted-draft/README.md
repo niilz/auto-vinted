@@ -26,7 +26,7 @@ Der vollständige [Modulplan](ARCHITEKTUR.md) trennt die geplanten Verantwortlic
 
 `src/classification.rs` enthält die Taxonomie und die Entscheidungslogik als Rust-Bibliothek. Ein austauschbarer Anbieter liefert eine `Decision` je Auswahl: ausgewählte Bezeichnung, Wahrscheinlichkeit der Auswahl und Wahrscheinlichkeit, dass überhaupt eine Option passt. `classify` fragt nur bei bestätigter Gruppe nach passenden Untertypen und liefert bei Unsicherheit einen Prüfhinweis. Offline testen: `cargo test --test classification`.
 
-`analyze FOTO` verwendet das Rust-SDK `typesafe-ai-sdk`. Der Aufruf sendet ein aufrecht orientiertes, verkleinertes JPEG ohne Metadaten an TypeSafe (Jev 1.14). Er benötigt ImageMagick 7 und `TYPESAFE_API_KEY` oder `JEV_API_KEY`. Kosten: eine Anfrage für Gruppe, Präsenz und Boxen; höchstens eine zweite für den Untertyp. Keine automatischen Wiederholungen und kein stiller Anbieterwechsel.
+`analyze FOTO` verwendet das Rust-SDK `typesafe-ai-sdk`. Der Aufruf dekodiert das Foto direkt in Rust (JPEG, PNG, WebP, PNM; kein externes Bildprogramm nötig) und sendet ein aufrecht orientiertes, verkleinertes JPEG ohne Metadaten an TypeSafe (Jev 1.14). Er benötigt `TYPESAFE_API_KEY` oder `JEV_API_KEY`. Kosten: eine Anfrage für Gruppe, Präsenz und Boxen; höchstens eine zweite für den Untertyp. Keine automatischen Wiederholungen und kein stiller Anbieterwechsel.
 
 Bewusster **Live-Aufruf**, aus `vinted-draft/` (nicht Teil der Tests):
 
@@ -41,12 +41,12 @@ Offline-Vertragstest mit echtem SDK, synthetischem Foto und lokalem HTTP-Server:
 
 ### PoC 1a: Offline-Messung und Zuschnitt
 
-Voraussetzung für Crop und Tests: ImageMagick 7 (`magick` im PATH). Im Paketordner lässt sich der Bildschritt ohne API und mit synthetischem Foto durchspielen:
+Die Bildverarbeitung (EXIF-Ausrichtung, Zuschnitt und PNG-Ausgabe ohne Metadaten) läuft direkt in Rust über die Crate `image`, ohne externes Bildprogramm. Im Paketordner lässt sich der Bildschritt ohne API und mit synthetischem Foto durchspielen:
 
 ```sh
 mkdir -p ../tmp
-magick -size 100x100 xc:white -fill gray -draw 'rectangle 0,0 99,9' -fill blue -draw 'rectangle 5,12 84,91' ../tmp/sample.png
-cargo run --example replay_crop -- ../tmp/sample.png ../tmp/crop.png 0,0,100,10 5,12,85,92 10,5,10 70,5,40
+python3 -c 'open("../tmp/sample.ppm","wb").write(b"P6\n100 100\n255\n" + b"\x80\x80\x80"*1000 + b"\x00\x00\xff"*9000)'
+cargo run --example replay_crop -- ../tmp/sample.ppm ../tmp/crop.png 0,0,100,10 5,12,85,92 10,5,10 70,5,40
 ```
 
 Nach den Pfaden folgen Zollstock- und Kleidungsbox (`links,oben,rechts,unten`, Enden exklusiv), dann zwei Skalenstriche (`x,y,cm`). Alle Koordinaten beziehen sich auf das aufrecht orientierte Bild. Erwartung: ca. 40 × 40 cm Außenmaße und ein 100 × 90 px großes PNG. Bestehende Ausgaben werden nicht überschrieben. Die Skalenwerte sind hier **Testdaten**, keine OCR-Ergebnisse; `RULER_LENGTH_CM` wird nicht verwendet. Browser, Texterstellung und Orchestratoren sind noch nicht implementiert.

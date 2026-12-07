@@ -6,18 +6,44 @@ use std::{
     process::ExitCode,
 };
 use vinted_draft::analysis::Analysis;
-use vinted_draft::config::Config;
+use vinted_draft::config::{Config, Env};
+use vinted_draft::gui_probe::{DEFAULT_TARGETS, capture_macos_screen, probe_screen};
 use vinted_draft::measure::{MeasureInput, measure_overview};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD]";
+const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | gui-probe (--image SCREENSHOT.png | --capture [--delay SEK] [--screenshot-out PFAD]) [--targets FELD1,FELD2] [--overlay PFAD]";
 
 struct MeasureArgs {
     photo: PathBuf,
     analysis_path: PathBuf,
     input_path: PathBuf,
     overlay: Option<PathBuf>,
+}
+
+enum ProbeSource {
+    Image(PathBuf),
+    Capture {
+        delay_secs: u64,
+        screenshot_out: PathBuf,
+    },
+}
+
+struct GuiProbeArgs {
+    source: ProbeSource,
+    targets: Vec<String>,
+    overlay: Option<PathBuf>,
+}
+
+fn build_jev_client() -> Result<typesafe::blocking::Client, Error> {
+    let key = Env::load_local()
+        .first_non_empty(&["TYPESAFE_API_KEY", "JEV_API_KEY"])
+        .ok_or("TYPESAFE_API_KEY oder JEV_API_KEY fehlt")?;
+    typesafe::Client::builder()
+        .api_key(key)
+        .base_url("https://api.typesafe.ai")
+        .build_blocking()
+        .map_err(|_| "Jev-Client konnte nicht initialisiert werden".into())
 }
 
 fn parse_measure_args(args: &[OsString]) -> Result<MeasureArgs, Error> {
@@ -47,17 +73,60 @@ fn parse_measure_args(args: &[OsString]) -> Result<MeasureArgs, Error> {
     })
 }
 
+fn parse_gui_probe_args(args: &[OsString]) -> Result<GuiProbeArgs, Error> {
+    let mut image_path = None;
+    let mut capture = false;
+    let mut delay_secs: u64 = 3;
+    let mut screenshot_out = PathBuf::from("../tmp/gui-probe-screen.png");
+    let mut targets: Option<Vec<String>> = None;
+    let mut overlay = None;
+
+    let mut rest = args[1..].iter();
+    while let Some(flag) = rest.next() {
+        match flag.to_str() {
+            Some("--capture") => capture = true,
+            Some("--image") => image_path = Some(PathBuf::from(rest.next().ok_or(USAGE)?)),
+            Some("--delay") => {
+                let raw = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?;
+                delay_secs = raw.parse()?;
+            }
+            Some("--screenshot-out") => screenshot_out = PathBuf::from(rest.next().ok_or(USAGE)?),
+            Some("--overlay") => overlay = Some(PathBuf::from(rest.next().ok_or(USAGE)?)),
+            Some("--targets") => {
+                let raw = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?;
+                targets = Some(
+                    raw.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                );
+            }
+            _ => return Err(USAGE.into()),
+        }
+    }
+
+    let source = match (image_path, capture) {
+        (Some(path), false) => ProbeSource::Image(path),
+        (None, true) => ProbeSource::Capture {
+            delay_secs,
+            screenshot_out,
+        },
+        _ => return Err(USAGE.into()),
+    };
+
+    let targets =
+        targets.unwrap_or_else(|| DEFAULT_TARGETS.iter().map(|&s| s.to_owned()).collect());
+
+    Ok(GuiProbeArgs {
+        source,
+        targets,
+        overlay,
+    })
+}
+
 fn run_analyze(photo: &Path) -> Result<(), Error> {
-    let key = ["TYPESAFE_API_KEY", "JEV_API_KEY"]
-        .into_iter()
-        .filter_map(|k| env::var(k).ok())
-        .find(|v| !v.trim().is_empty())
-        .ok_or("TYPESAFE_API_KEY oder JEV_API_KEY fehlt")?;
-    let client = typesafe::Client::builder()
-        .api_key(key)
-        .base_url("https://api.typesafe.ai")
-        .build_blocking()
-        .map_err(|_| "Jev-Client konnte nicht initialisiert werden")?;
+    let client = build_jev_client()?;
     eprintln!("provider=jev model={}", vinted_draft::analysis::MODEL);
     let result = vinted_draft::analysis::analyze(&client, photo)?;
     println!("{}", serde_json::to_string_pretty(&result)?);
@@ -70,6 +139,43 @@ fn run_measure(args: &[OsString]) -> Result<(), Error> {
     let input: MeasureInput = serde_json::from_str(&fs::read_to_string(&parsed.input_path)?)?;
     eprintln!("measure=deterministic (kein API-Aufruf)");
     let report = measure_overview(&parsed.photo, &analysis, &input, parsed.overlay.as_deref())?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+fn run_gui_probe(args: &[OsString]) -> Result<(), Error> {
+    let parsed = parse_gui_probe_args(args)?;
+    // Validate API key before taking any screenshot or doing network work.
+    let client = build_jev_client()?;
+    let screenshot = match parsed.source {
+        ProbeSource::Image(path) => path,
+        ProbeSource::Capture {
+            delay_secs,
+            screenshot_out,
+        } => {
+            if let Some(parent) = screenshot_out.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            eprintln!(
+                "capture=macos delay={}s target={}",
+                delay_secs,
+                screenshot_out.display()
+            );
+            capture_macos_screen(&screenshot_out, delay_secs)?;
+            screenshot_out
+        }
+    };
+    eprintln!(
+        "gui-probe=dry-run provider=jev model={} targets={}",
+        vinted_draft::analysis::MODEL,
+        parsed.targets.len()
+    );
+    let report = probe_screen(
+        &client,
+        &screenshot,
+        &parsed.targets,
+        parsed.overlay.as_deref(),
+    )?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
@@ -88,6 +194,13 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("Messung fehlgeschlagen: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("gui-probe") => match run_gui_probe(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("GUI-Probe fehlgeschlagen: {err}");
                 ExitCode::FAILURE
             }
         },

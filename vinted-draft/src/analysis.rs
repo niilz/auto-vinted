@@ -1,7 +1,6 @@
 //! One overview photo in, reusable observations out. No browser actions or measurements.
 use crate::classification::{Decision, Warning, classify};
-use crate::images::load_oriented;
-use image::{codecs::jpeg::JpegEncoder, imageops::FilterType};
+use crate::images::prepare_upload_jpeg;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use typesafe::{
@@ -11,9 +10,6 @@ use typesafe::{
 type Error = Box<dyn std::error::Error + Send + Sync>;
 pub const MODEL: &str = "jev-1.14.0";
 const SCHEMA_VERSION: u8 = 1;
-const MIN_UPLOAD_EDGE: u32 = 280;
-const MAX_UPLOAD_EDGE: u32 = 1568;
-const UPLOAD_JPEG_QUALITY: u8 = 88;
 const PRESENCE_CONFIRMED_THRESHOLD: f64 = 0.7;
 const PRESENCE_ABSENT_THRESHOLD: f64 = 0.3;
 
@@ -31,33 +27,12 @@ pub struct Analysis {
     pub warnings: Vec<String>,
 }
 
-/// Produce both oriented original dimensions and a metadata-free upload JPEG
-/// from the same decoded frame.
 fn prepare(photo: &Path) -> Result<([u32; 2], Image), Error> {
-    let image = load_oriented(photo)?;
-    let original = [image.width(), image.height()];
-    // Shrink large photos proportionally to fit within MAX_UPLOAD_EDGE, but never upscale smaller ones.
-    let upload = if original[0] > MAX_UPLOAD_EDGE || original[1] > MAX_UPLOAD_EDGE {
-        image.resize(MAX_UPLOAD_EDGE, MAX_UPLOAD_EDGE, FilterType::CatmullRom)
-    } else {
-        image
-    };
-    if [upload.width(), upload.height()]
-        .iter()
-        .any(|d| !(MIN_UPLOAD_EDGE..=MAX_UPLOAD_EDGE).contains(d))
-    {
-        return Err(
-            "Übersichtsbild nach Skalierung zu klein oder zu schmal (mindestens 280 px je Seite)"
-                .into(),
-        );
-    }
-    // Encoding through a fresh JpegEncoder drops EXIF, XMP, and comment segments automatically.
-    let mut jpeg = Vec::new();
-    upload.write_with_encoder(JpegEncoder::new_with_quality(
-        &mut jpeg,
-        UPLOAD_JPEG_QUALITY,
-    ))?;
-    Ok((original, Image::from_bytes(&jpeg)?))
+    let prepared = prepare_upload_jpeg(photo)?;
+    Ok((
+        prepared.original_size,
+        Image::from_bytes(&prepared.jpeg_bytes)?,
+    ))
 }
 
 fn localized(

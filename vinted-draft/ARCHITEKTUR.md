@@ -1,6 +1,6 @@
 # Modulplan für `vinted-draft`
 
-**Stand PoC 1a:** Neben `main.rs`, `lib.rs` und `config.rs` existieren `geometry.rs` und `images.rs` für die Offline-Auswertung vorgegebener Erkennungen. Weitere Pfade unten sind Entwurfsentscheidungen, keine implementierten Features. Sie werden mit ihrem jeweiligen PoC angelegt; insbesondere gibt es noch kein `create`.
+**Implementiert:** `analyze FOTO` verbindet `classification.rs` mit dem Rust-SDK-Adapter in `analysis.rs` und gibt Klassifikation und Lokalisierung als JSON aus. `geometry.rs` und `images.rs` verarbeiten vorgegebene Messpunkte und Boxen weiterhin separat. Weitere Pfade unten sind Entwurfsentscheidungen, keine implementierten Features. Sie werden mit ihrem jeweiligen PoC angelegt; insbesondere gibt es noch kein `create`.
 
 | Modul unter `src/` | Eingang → Ergebnis und Zuständigkeit |
 | --- | --- |

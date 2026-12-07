@@ -26,7 +26,18 @@ Der vollständige [Modulplan](ARCHITEKTUR.md) trennt die geplanten Verantwortlic
 
 `src/classification.rs` enthält die Taxonomie und die Entscheidungslogik als Rust-Bibliothek. Ein austauschbarer Anbieter liefert eine `Decision` je Auswahl: ausgewählte Bezeichnung, Wahrscheinlichkeit der Auswahl und Wahrscheinlichkeit, dass überhaupt eine Option passt. `classify` fragt nur bei bestätigter Gruppe nach passenden Untertypen und liefert bei Unsicherheit einen Prüfhinweis. Offline testen: `cargo test --test classification`.
 
-Ein Live-Adapter und der CLI-Befehl `analyze FOTO` sind noch nicht verfügbar. Die Rust-Crate `typesafe-ai-sdk` 0.6.0 unterstützt Bilddaten, Choice und Noul. Die Anbindung an `classify` und der Test des tatsächlichen HTTP-Requests stehen noch aus.
+`analyze FOTO` verwendet das Rust-SDK `typesafe-ai-sdk`. Der Aufruf sendet ein aufrecht orientiertes, verkleinertes JPEG ohne Metadaten an TypeSafe (Jev 1.14). Er benötigt ImageMagick 7 und `TYPESAFE_API_KEY` oder `JEV_API_KEY`. Kosten: eine Anfrage für Gruppe, Präsenz und Boxen; höchstens eine zweite für den Untertyp. Keine automatischen Wiederholungen und kein stiller Anbieterwechsel.
+
+Bewusster **Live-Aufruf**, aus `vinted-draft/` (nicht Teil der Tests):
+
+```sh
+mkdir -p ../tmp/item1
+(set -a; . ./.env && cargo run -- analyze ../tmp/item1/uebersicht.jpg) > ../tmp/item1/analysis.pending && mv ../tmp/item1/analysis.pending ../tmp/item1/analysis.json
+```
+
+stdout enthält nur das Ergebnis-JSON, stderr die Diagnose. `image_size` ist `[Breite,Höhe]` des aufrecht orientierten Originals. `ruler_box` und `garment_box` sind `[links,oben,rechts,unten]` in dessen Pixeln (Enden exklusiv). Ohne bestätigte Präsenz wird keine Box weitergegeben. `warnings` enthält maschinenlesbare Gründe, etwa `ruler_not_detected`, `category_unconfirmed` oder `no_safe_top_crop`. Das Kommando verändert das Bild nicht und behauptet keine Maße; Messung und Zuschnitt sind separate Schritte. Ein technischer Fehler liefert einen Fehlerstatus statt einer leeren Klassifikation.
+
+Offline-Vertragstest mit echtem SDK, synthetischem Foto und lokalem HTTP-Server: `cargo test --locked --test jev_http`. Er testet **nicht** die Erkennungsqualität des Modells.
 
 ### PoC 1a: Offline-Messung und Zuschnitt
 

@@ -1,12 +1,12 @@
 # vinted-draft
 
-Lokaler Rust-Core für Vinted-Entwürfe. Der erste Meilenstein prüft nur die Konfiguration: keine Bildübertragung, kein Browserzugriff, keine Veröffentlichung.
+Lokaler Rust-Core für Vinted-Entwürfe. `check-config` und die Tests laufen offline. Kein Browserzugriff, keine Veröffentlichung.
 
 Vom Repository-Stamm aus:
 
 ```sh
 cd vinted-draft
-cp .env.example .env
+test -e .env || cp .env.example .env
 # Die CLI liest Prozessvariablen. Nur die eigene, vertrauenswürdige .env laden:
 (set -a; . ./.env && cargo run -- check-config)
 cargo test
@@ -21,6 +21,12 @@ Der vollständige [Modulplan](ARCHITEKTUR.md) trennt die geplanten Verantwortlic
 - `src/main.rs`: dünne CLI für Menschen und spätere Orchestratoren.
 - `src/lib.rs`, `src/config.rs`: wiederverwendbarer Core mit validierter Konfiguration.
 - `tests/config.rs`: isolierte CLI-Tests ohne lokale Schlüssel oder Netzwerk.
+
+### Klassifikation eines Übersichtsbilds
+
+`src/classification.rs` enthält die Taxonomie und die Entscheidungslogik als Rust-Bibliothek. Ein austauschbarer Anbieter liefert eine `Decision` je Auswahl: ausgewählte Bezeichnung, Wahrscheinlichkeit der Auswahl und Wahrscheinlichkeit, dass überhaupt eine Option passt. `classify` fragt nur bei bestätigter Gruppe nach passenden Untertypen und liefert bei Unsicherheit einen Prüfhinweis. Offline testen: `cargo test --test classification`.
+
+Ein Live-Adapter und der CLI-Befehl `analyze FOTO` sind noch nicht verfügbar. Die Rust-Crate `typesafe-ai-sdk` 0.6.0 unterstützt Bilddaten, Choice und Noul. Die Anbindung an `classify` und der Test des tatsächlichen HTTP-Requests stehen noch aus.
 
 ### PoC 1a: Offline-Messung und Zuschnitt
 

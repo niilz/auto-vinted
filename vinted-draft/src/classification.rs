@@ -3,6 +3,8 @@
 use std::io;
 
 const GROUPS: &[&str] = &["Oberteil", "Hose", "Jacke oder Mantel", "Weste", "Schuhe"];
+/// Initial review threshold, not calibrated on the user's photos.
+const CONFIRMATION_THRESHOLD: f64 = 0.7;
 
 pub struct Decision {
     pub label: String,
@@ -45,8 +47,7 @@ pub fn classify(
         {
             return Err(invalid().into());
         }
-        // Initial review threshold, not calibrated on the user's photos.
-        Ok((d.fit.min(d.probability) >= 0.7).then_some(label))
+        Ok((d.fit.min(d.probability) >= CONFIRMATION_THRESHOLD).then_some(label))
     };
     result.category = select(GROUPS)?;
     let subtypes: &[&str] = match result.category {

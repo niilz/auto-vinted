@@ -68,6 +68,21 @@ cargo run -- gui-probe --image ../tmp/vinted-screen.png --targets Titel,Beschrei
 - Lokalisiert alle angeforderten Felder in demselben Request (`Noul` + `Box`) und gibt Pixel-Boxen sowie Klick-Zentren (`center`) als JSON aus; `--overlay` zeichnet Boxen + Fadenkreuze ins Kontrollbild.
 - Offline-Tests: `cargo test --locked --test gui_probe`.
 
+### macOS Computer-Use Ausfüll-PoC (`gui-fill`)
+
+`gui-fill` aktiviert den lokalen Browser (Standard: `Firefox`), lokalisiert alle noch offenen Felder je Viewport gebündelt per Jev (`Noul` + `Box`), rechnet Retina-Pixel automatisch in logische macOS-Koordinaten um, füllt Textfelder per Clipboard (`pbcopy` + `Cmd+A` / `Cmd+V`) aus und scrollt für noch nicht sichtbare Felder kontrolliert nach unten — ohne jemals zu speichern oder zu veröffentlichen:
+
+```sh
+# Zuerst sicher testen (aktiviert Browser + scrollt + lokalisiert, klickt & tippt aber noch nichts):
+cargo run -- gui-fill --plan ../tmp/cos-fill-plan.json --dry-run
+
+# Danach Textfelder wirklich eintragen (benötigt macOS Bedienungshilfen/Accessibility für das Terminal):
+cargo run -- gui-fill --plan ../tmp/cos-fill-plan.json
+```
+
+- Bricht bei erkannter Sicherheitsprüfung (`challenge_blocked`) oder Login-Wand (`login_required`) sofort ab, bevor geklickt oder gescrollt wird.
+- Offline-Tests (inkl. Retina-Umrechnung & Scroll-State-Machine): `cargo test --locked --test gui_fill`.
+
 ### PoC 1a: Offline-Messung und Zuschnitt
 
 Die Bildverarbeitung (EXIF-Ausrichtung, Zuschnitt und PNG-Ausgabe ohne Metadaten) läuft direkt in Rust über die Crate `image`, ohne externes Bildprogramm. Im Paketordner lässt sich der Bildschritt ohne API und mit synthetischem Foto durchspielen:

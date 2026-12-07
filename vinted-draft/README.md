@@ -39,6 +39,19 @@ stdout enthält nur das Ergebnis-JSON, stderr die Diagnose. `image_size` ist `[B
 
 Offline-Vertragstest mit echtem SDK, synthetischem Foto und lokalem HTTP-Server: `cargo test --locked --test jev_http`. Er testet **nicht** die Erkennungsqualität des Modells.
 
+### Deterministische Maßberechnung aus Zollstock-Marken & Messpunkten
+
+`measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD]` rechnet zwei vom Vision-LLM/Agenten abgelesene Zollstock-Marken (`ruler_marks`) und beliebige gewünschte Messpunkt-Paare (`spans`) deterministisch in Zentimeter um (`src/measure/`, kein API-Aufruf, keine Bildverarbeitungs-Schwellwerte):
+
+```sh
+cargo run -- measure ../tmp/item1/uebersicht.jpg ../tmp/item1/analysis.json --input ../tmp/item1/measure_input.json --overlay ../tmp/item1/overlay.png
+```
+
+- **Eingabe (`INPUT.json`):** `ruler_marks` (zwei Marken `{"at": [x, y], "cm": 10.0, "space": "pixels" | "normalized"}`) und `spans` (beliebige Punktpaare `{"label": "…", "from": [x1, y1], "to": [x2, y2], "space": "pixels" | "normalized"}`, `space` standardmäßig `pixels`).
+- **Validierung & Umrechnung:** Prüft Bildgröße gegen `analysis.json`, lehnt ungültige Marken oder Punktpaare mit Warnungen (`invalid_ruler_marks`, `invalid_points:<label>`) ab statt zu raten und rechnet `px_per_cm` sowie jedes Maß exakt über den euklidischen Abstand.
+- **`--overlay PFAD` (`measure::overlay`):** Zeichnet Kalibrierungslinie (Cyan) und alle gemessenen Linien in ein PNG-Kontrollbild (überschreibt keine bestehenden Dateien).
+- Offline-Tests: `cargo test --locked --test measure`.
+
 ### PoC 1a: Offline-Messung und Zuschnitt
 
 Die Bildverarbeitung (EXIF-Ausrichtung, Zuschnitt und PNG-Ausgabe ohne Metadaten) läuft direkt in Rust über die Crate `image`, ohne externes Bildprogramm. Im Paketordner lässt sich der Bildschritt ohne API und mit synthetischem Foto durchspielen:

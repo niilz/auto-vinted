@@ -2,7 +2,7 @@
 use crate::classification::{Decision, Warning, classify};
 use crate::images::load_oriented;
 use image::{codecs::jpeg::JpegEncoder, imageops::FilterType};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use typesafe::{
     BoxQuestion, Choice, Image, Noul, Questions, SystemOneResponse, blocking::Client, json,
@@ -10,21 +10,25 @@ use typesafe::{
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 pub const MODEL: &str = "jev-1.14.0";
+const SCHEMA_VERSION: u8 = 1;
 const MIN_UPLOAD_EDGE: u32 = 280;
 const MAX_UPLOAD_EDGE: u32 = 1568;
+const UPLOAD_JPEG_QUALITY: u8 = 88;
+const PRESENCE_CONFIRMED_THRESHOLD: f64 = 0.7;
+const PRESENCE_ABSENT_THRESHOLD: f64 = 0.3;
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Analysis {
-    schema_version: u8,
-    provider: &'static str,
-    model: &'static str,
+    pub schema_version: u8,
+    pub provider: String,
+    pub model: String,
     /// All coordinates refer to the full, EXIF-oriented source, not the upload thumbnail.
-    image_size: [u32; 2],
-    category: Option<&'static str>,
-    subtype: Option<&'static str>,
-    ruler_box: Option<[u32; 4]>,
-    garment_box: Option<[u32; 4]>,
-    warnings: Vec<String>,
+    pub image_size: [u32; 2],
+    pub category: Option<String>,
+    pub subtype: Option<String>,
+    pub ruler_box: Option<[u32; 4]>,
+    pub garment_box: Option<[u32; 4]>,
+    pub warnings: Vec<String>,
 }
 
 /// Produce both oriented original dimensions and a metadata-free upload JPEG
@@ -49,7 +53,10 @@ fn prepare(photo: &Path) -> Result<([u32; 2], Image), Error> {
     }
     // Encoding through a fresh JpegEncoder drops EXIF, XMP, and comment segments automatically.
     let mut jpeg = Vec::new();
-    upload.write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, 88))?;
+    upload.write_with_encoder(JpegEncoder::new_with_quality(
+        &mut jpeg,
+        UPLOAD_JPEG_QUALITY,
+    ))?;
     Ok((original, Image::from_bytes(&jpeg)?))
 }
 
@@ -67,10 +74,10 @@ fn localized(
         return Err("Ungültige Präsenz-Wahrscheinlichkeit".into());
     }
     // Box questions always pick a location, even in a picture without a ruler.
-    if p < 0.7 {
+    if p < PRESENCE_CONFIRMED_THRESHOLD {
         warnings.push(format!(
             "{id}_{}",
-            if p <= 0.3 {
+            if p <= PRESENCE_ABSENT_THRESHOLD {
                 "not_detected"
             } else {
                 "unconfirmed"
@@ -169,12 +176,12 @@ pub fn analyze(client: &Client, photo: &Path) -> Result<Analysis, Error> {
         warnings.push("no_safe_top_crop".into());
     }
     Ok(Analysis {
-        schema_version: 1,
-        provider: "jev",
-        model: MODEL,
+        schema_version: SCHEMA_VERSION,
+        provider: "jev".into(),
+        model: MODEL.into(),
         image_size,
-        category: classification.category,
-        subtype: classification.subtype,
+        category: classification.category.map(str::to_owned),
+        subtype: classification.subtype.map(str::to_owned),
         ruler_box,
         garment_box,
         warnings,

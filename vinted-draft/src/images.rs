@@ -1,9 +1,22 @@
 use crate::geometry::{Detection, Plan, measurement};
-use image::{DynamicImage, ImageDecoder, ImageError, ImageReader, codecs::png::PngEncoder};
+use image::{
+    DynamicImage, ImageDecoder, ImageError, ImageReader, codecs::jpeg::JpegEncoder,
+    codecs::png::PngEncoder, imageops::FilterType,
+};
 use std::{error::Error, fs::File, io::Write, path::Path};
 
-/// Decode a local photo and apply its EXIF orientation once so analysis and
-/// cropping always operate on the exact same upright pixel grid.
+const MIN_UPLOAD_EDGE_PX: u32 = 280;
+const MAX_UPLOAD_EDGE_PX: u32 = 1568;
+const UPLOAD_JPEG_QUALITY: u8 = 88;
+
+pub(crate) struct PreparedUpload {
+    pub oriented: DynamicImage,
+    pub original_size: [u32; 2],
+    pub jpeg_bytes: Vec<u8>,
+}
+
+/// Decode a local photo and apply its EXIF orientation once so analysis,
+/// cropping, and GUI probes always operate on the exact same upright pixel grid.
 pub(crate) fn load_oriented(path: &Path) -> Result<DynamicImage, ImageError> {
     // Guess the format from file content rather than extension, matching previous behavior.
     let mut decoder = ImageReader::open(path)?
@@ -13,6 +26,45 @@ pub(crate) fn load_oriented(path: &Path) -> Result<DynamicImage, ImageError> {
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     Ok(image)
+}
+
+/// Prepare an EXIF-oriented, proportionally downscaled, metadata-free JPEG for
+/// vision uploads while returning the full-resolution oriented frame and size.
+pub(crate) fn prepare_upload_jpeg(
+    path: &Path,
+) -> Result<PreparedUpload, Box<dyn Error + Send + Sync>> {
+    let oriented = load_oriented(path)?;
+    let original_size = [oriented.width(), oriented.height()];
+    let resized;
+    let upload = if original_size[0] > MAX_UPLOAD_EDGE_PX || original_size[1] > MAX_UPLOAD_EDGE_PX {
+        resized = oriented.resize(
+            MAX_UPLOAD_EDGE_PX,
+            MAX_UPLOAD_EDGE_PX,
+            FilterType::CatmullRom,
+        );
+        &resized
+    } else {
+        &oriented
+    };
+    if [upload.width(), upload.height()]
+        .iter()
+        .any(|d| !(MIN_UPLOAD_EDGE_PX..=MAX_UPLOAD_EDGE_PX).contains(d))
+    {
+        return Err(
+            "Bild nach Skalierung zu klein oder zu schmal (mindestens 280 px je Seite)".into(),
+        );
+    }
+    // Encoding through a fresh JpegEncoder drops EXIF, XMP, and comment segments automatically.
+    let mut jpeg_bytes = Vec::new();
+    upload.write_with_encoder(JpegEncoder::new_with_quality(
+        &mut jpeg_bytes,
+        UPLOAD_JPEG_QUALITY,
+    ))?;
+    Ok(PreparedUpload {
+        oriented,
+        original_size,
+        jpeg_bytes,
+    })
 }
 
 /// Replay a detection on a single local photograph without calling a provider.

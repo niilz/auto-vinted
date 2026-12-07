@@ -7,8 +7,8 @@ Vom Repository-Stamm aus:
 ```sh
 cd vinted-draft
 test -e .env || cp .env.example .env
-# Die CLI liest Prozessvariablen. Nur die eigene, vertrauenswürdige .env laden:
-(set -a; . ./.env && cargo run -- check-config)
+# Die CLI lädt eine lokale .env automatisch (Prozessvariablen haben Vorrang):
+cargo run -- check-config
 cargo test
 ```
 
@@ -32,7 +32,7 @@ Bewusster **Live-Aufruf**, aus `vinted-draft/` (nicht Teil der Tests):
 
 ```sh
 mkdir -p ../tmp/item1
-(set -a; . ./.env && cargo run -- analyze ../tmp/item1/uebersicht.jpg) > ../tmp/item1/analysis.pending && mv ../tmp/item1/analysis.pending ../tmp/item1/analysis.json
+cargo run -- analyze ../tmp/item1/uebersicht.jpg > ../tmp/item1/analysis.pending && mv ../tmp/item1/analysis.pending ../tmp/item1/analysis.json
 ```
 
 stdout enthält nur das Ergebnis-JSON, stderr die Diagnose. `image_size` ist `[Breite,Höhe]` des aufrecht orientierten Originals. `ruler_box` und `garment_box` sind `[links,oben,rechts,unten]` in dessen Pixeln (Enden exklusiv). Ohne bestätigte Präsenz wird keine Box weitergegeben. `warnings` enthält maschinenlesbare Gründe, etwa `ruler_not_detected`, `category_unconfirmed` oder `no_safe_top_crop`. Das Kommando verändert das Bild nicht und behauptet keine Maße; Messung und Zuschnitt sind separate Schritte. Ein technischer Fehler liefert einen Fehlerstatus statt einer leeren Klassifikation.
@@ -51,6 +51,22 @@ cargo run -- measure ../tmp/item1/uebersicht.jpg ../tmp/item1/analysis.json --in
 - **Validierung & Umrechnung:** Prüft Bildgröße gegen `analysis.json`, lehnt ungültige Marken oder Punktpaare mit Warnungen (`invalid_ruler_marks`, `invalid_points:<label>`) ab statt zu raten und rechnet `px_per_cm` sowie jedes Maß exakt über den euklidischen Abstand.
 - **`--overlay PFAD` (`measure::overlay`):** Zeichnet Kalibrierungslinie (Cyan) und alle gemessenen Linien in ein PNG-Kontrollbild (überschreibt keine bestehenden Dateien).
 - Offline-Tests: `cargo test --locked --test measure`.
+
+### Dry-Run Computer-Use-Probe (`gui-probe`)
+
+`gui-probe` prüft in einem einzigen gebündelten Jev-Aufruf einen Screenshot der Vinted-Oberfläche (nur lesend, **keine Klicks oder Tastatureingaben**):
+
+```sh
+# Auf macOS: 3 s Countdown (Browserfenster in den Vordergrund holen), Screenshot + Jev-Boxen + Kontrollbild:
+cargo run -- gui-probe --capture --delay 3 --targets Titel,Beschreibung,Kategorie,Preis --overlay ../tmp/gui-probe-overlay.png
+
+# Plattformunabhängig auf vorhandenem Screenshot:
+cargo run -- gui-probe --image ../tmp/vinted-screen.png --targets Titel,Beschreibung,Kategorie,Preis --overlay ../tmp/gui-probe-overlay.png
+```
+
+- Prüft per Jev-`Noul`, ob eine Sicherheitsprüfung/CAPTCHA (`challenge_blocked`), eine Login-Maske (`login_required`) oder das Vinted-Inseratsformular (`form_ready`) sichtbar ist. Bei Blockade oder fehlendem Formular werden keine Ziel-Boxen weitergegeben.
+- Lokalisiert alle angeforderten Felder in demselben Request (`Noul` + `Box`) und gibt Pixel-Boxen sowie Klick-Zentren (`center`) als JSON aus; `--overlay` zeichnet Boxen + Fadenkreuze ins Kontrollbild.
+- Offline-Tests: `cargo test --locked --test gui_probe`.
 
 ### PoC 1a: Offline-Messung und Zuschnitt
 

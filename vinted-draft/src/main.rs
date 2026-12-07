@@ -7,12 +7,13 @@ use std::{
 };
 use vinted_draft::analysis::Analysis;
 use vinted_draft::config::{Config, Env};
+use vinted_draft::gui_fill::{DraftPlan, JevScreenProber, MacOsDriver, execute_fill_plan};
 use vinted_draft::gui_probe::{DEFAULT_TARGETS, capture_macos_screen, probe_screen};
 use vinted_draft::measure::{MeasureInput, measure_overview};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | gui-probe (--image SCREENSHOT.png | --capture [--delay SEK] [--screenshot-out PFAD]) [--targets FELD1,FELD2] [--overlay PFAD]";
+const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | gui-probe (--image SCREENSHOT.png | --capture [--delay SEK]) [--targets FELD1,FELD2] [--overlay PFAD] | gui-fill --plan PLAN.json [--browser Firefox] [--max-scrolls 6] [--dry-run]";
 
 struct MeasureArgs {
     photo: PathBuf,
@@ -33,6 +34,14 @@ struct GuiProbeArgs {
     source: ProbeSource,
     targets: Vec<String>,
     overlay: Option<PathBuf>,
+}
+
+struct GuiFillArgs {
+    plan_path: PathBuf,
+    browser_override: Option<String>,
+    max_scrolls_override: Option<usize>,
+    work_dir: PathBuf,
+    dry_run: bool,
 }
 
 fn build_jev_client() -> Result<typesafe::blocking::Client, Error> {
@@ -125,6 +134,40 @@ fn parse_gui_probe_args(args: &[OsString]) -> Result<GuiProbeArgs, Error> {
     })
 }
 
+fn parse_gui_fill_args(args: &[OsString]) -> Result<GuiFillArgs, Error> {
+    let mut plan_path = None;
+    let mut browser_override = None;
+    let mut max_scrolls_override = None;
+    let mut work_dir = PathBuf::from("../tmp/gui-fill-run");
+    let mut dry_run = false;
+
+    let mut rest = args[1..].iter();
+    while let Some(flag) = rest.next() {
+        match flag.to_str() {
+            Some("--dry-run") => dry_run = true,
+            Some("--plan") => plan_path = Some(PathBuf::from(rest.next().ok_or(USAGE)?)),
+            Some("--browser") => {
+                let raw = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?;
+                browser_override = Some(raw.to_owned());
+            }
+            Some("--max-scrolls") => {
+                let raw = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?;
+                max_scrolls_override = Some(raw.parse()?);
+            }
+            Some("--work-dir") => work_dir = PathBuf::from(rest.next().ok_or(USAGE)?),
+            _ => return Err(USAGE.into()),
+        }
+    }
+
+    Ok(GuiFillArgs {
+        plan_path: plan_path.ok_or(USAGE)?,
+        browser_override,
+        max_scrolls_override,
+        work_dir,
+        dry_run,
+    })
+}
+
 fn run_analyze(photo: &Path) -> Result<(), Error> {
     let client = build_jev_client()?;
     eprintln!("provider=jev model={}", vinted_draft::analysis::MODEL);
@@ -180,6 +223,35 @@ fn run_gui_probe(args: &[OsString]) -> Result<(), Error> {
     Ok(())
 }
 
+fn run_gui_fill(args: &[OsString]) -> Result<(), Error> {
+    let parsed = parse_gui_fill_args(args)?;
+    let mut plan: DraftPlan = serde_json::from_str(&fs::read_to_string(&parsed.plan_path)?)?;
+    if let Some(browser) = parsed.browser_override {
+        plan.browser = Some(browser);
+    }
+    if let Some(max_scrolls) = parsed.max_scrolls_override {
+        plan.max_scrolls = Some(max_scrolls);
+    }
+    let client = build_jev_client()?;
+    let mut driver = MacOsDriver::new();
+    let mut prober = JevScreenProber::new(&client);
+    eprintln!(
+        "gui-fill={} provider=jev model={} actions={}",
+        if parsed.dry_run { "dry-run" } else { "live" },
+        vinted_draft::analysis::MODEL,
+        plan.actions.len()
+    );
+    let report = execute_fill_plan(
+        &mut driver,
+        &mut prober,
+        &plan,
+        &parsed.work_dir,
+        parsed.dry_run,
+    )?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.first().and_then(|s| s.to_str()) {
@@ -201,6 +273,13 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("GUI-Probe fehlgeschlagen: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("gui-fill") => match run_gui_fill(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("GUI-Fill fehlgeschlagen: {err}");
                 ExitCode::FAILURE
             }
         },

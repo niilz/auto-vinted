@@ -3,8 +3,9 @@ use image::{
     metadata::Orientation,
 };
 use std::fs::File;
+use vinted_draft::analysis::Analysis;
 use vinted_draft::geometry::Detection;
-use vinted_draft::images::replay_crop;
+use vinted_draft::images::{crop_from_analysis, replay_crop};
 
 fn exif_rotate90_with_marker() -> Vec<u8> {
     // Minimal little-endian TIFF/EXIF block: ImageDescription ("private-marker") + Orientation=6 (Rotate90).
@@ -106,4 +107,58 @@ fn applies_exif_orientation_and_strips_metadata_before_cropping() {
             "unexpected pixel: {p:?}"
         );
     }
+}
+
+#[test]
+fn crop_from_analysis_removes_ruler_strip_and_rejects_overlap() {
+    let dir = tempfile::Builder::new()
+        .prefix("crop-analysis-")
+        .tempdir_in(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tmp"))
+        .unwrap();
+    let source = dir.path().join("overview.png");
+    let out = dir.path().join("clean.jpg");
+
+    // 40x30 image: top 10 rows red (ruler), bottom 20 rows green (garment).
+    let img = RgbImage::from_fn(40, 30, |_, y| {
+        if y < 10 {
+            Rgb([255, 0, 0])
+        } else {
+            Rgb([0, 220, 0])
+        }
+    });
+    img.save(&source).unwrap();
+
+    let analysis = Analysis {
+        schema_version: 1,
+        provider: "jev".into(),
+        model: "jev-1.14.0".into(),
+        image_size: [40, 30],
+        category: Some("Oberteil".into()),
+        subtype: Some("Longsleeve".into()),
+        ruler_box: Some([5, 2, 35, 8]),
+        garment_box: Some([2, 12, 38, 28]),
+        warnings: vec![],
+    };
+
+    let rect = crop_from_analysis(&source, &analysis, &out).unwrap();
+    // Midpoint between ruler_bottom=8 and garment_top=12 is y=10 -> height 20.
+    assert_eq!(rect, [0, 10, 40, 20]);
+
+    let cropped = ImageReader::open(&out).unwrap().decode().unwrap().to_rgb8();
+    assert_eq!(cropped.dimensions(), (40, 20));
+    for p in cropped.pixels() {
+        assert!(p[1] > 180 && p[0] < 40, "ruler red leaked into crop: {p:?}");
+    }
+
+    // Never overwrite existing file.
+    assert!(crop_from_analysis(&source, &analysis, &out).is_err());
+
+    // Reject overlapping boxes instead of cutting into garment.
+    let overlapping = Analysis {
+        ruler_box: Some([5, 2, 35, 15]),
+        ..analysis
+    };
+    let out2 = dir.path().join("overlap.jpg");
+    assert!(crop_from_analysis(&source, &overlapping, &out2).is_err());
+    assert!(!out2.exists());
 }

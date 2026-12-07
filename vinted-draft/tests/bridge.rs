@@ -1,0 +1,386 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{Read, Write},
+    net::{SocketAddr, TcpStream},
+    path::PathBuf,
+    sync::Arc,
+    thread,
+    time::Duration,
+};
+use vinted_draft::bridge::{
+    BridgeClient, BridgeConfig, BridgeServer, BrowserCommand, CommandOutcome,
+};
+use vinted_draft::gui_fill::{DraftPlan, FieldAction};
+
+fn send_http(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    extra_headers: &[(&str, &str)],
+    body: Option<&str>,
+) -> (u16, String) {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    let payload = body.unwrap_or("");
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        payload.len()
+    );
+    for (k, v) in extra_headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if body.is_some() {
+        req.push_str("Content-Type: application/json\r\n");
+    }
+    req.push_str("\r\n");
+    req.push_str(payload);
+    stream.write_all(req.as_bytes()).unwrap();
+
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    let (head, resp_body) = raw.split_once("\r\n\r\n").unwrap();
+    assert!(
+        !head.to_ascii_lowercase().contains("access-control-allow"),
+        "bridge must never emit CORS allow headers"
+    );
+    let status: u16 = head
+        .lines()
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    (status, resp_body.to_owned())
+}
+
+fn sample_plan() -> DraftPlan {
+    DraftPlan {
+        browser: Some("Firefox".into()),
+        max_scrolls: Some(5),
+        actions: vec![
+            FieldAction::Text {
+                label: "Titel".into(),
+                value: "COS Longsleeve Olivgrün".into(),
+            },
+            FieldAction::Text {
+                label: "Preis".into(),
+                value: "25".into(),
+            },
+        ],
+    }
+}
+
+fn temp_out_dir(prefix: &str) -> tempfile::TempDir {
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tmp");
+    fs::create_dir_all(&base).unwrap();
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in(base)
+        .unwrap()
+}
+
+#[test]
+fn bridge_blocks_browser_csrf_and_serves_userscript_without_manual_token() {
+    let dir = temp_out_dir("bridge-test-");
+    let server = BridgeServer::bind(BridgeConfig {
+        addr: "127.0.0.1:0".into(),
+        plan: sample_plan(),
+        out_dir: dir.path().to_path_buf(),
+    })
+    .unwrap();
+    let addr = server.local_addr();
+
+    let handle = thread::spawn(move || {
+        for _ in 0..6 {
+            server.serve_one().unwrap();
+        }
+    });
+
+    let (status, _) = send_http(addr, "GET", "/plan", &[], None);
+    assert_eq!(status, 403);
+
+    let (status, _) = send_http(
+        addr,
+        "OPTIONS",
+        "/plan",
+        &[("Origin", "https://evil.example")],
+        None,
+    );
+    assert_eq!(status, 403);
+
+    let (status, _) = send_http(
+        addr,
+        "GET",
+        "/plan",
+        &[("X-Vinted-Bridge", "1"), ("Origin", "https://evil.example")],
+        None,
+    );
+    assert_eq!(status, 403);
+
+    let (status, body) = send_http(addr, "GET", "/plan", &[("X-Vinted-Bridge", "1")], None);
+    assert_eq!(status, 200);
+    let plan_json: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(plan_json["actions"].as_array().unwrap().len(), 2);
+    assert_eq!(plan_json["actions"][0]["label"], "Titel");
+
+    let (status, _) = send_http(
+        addr,
+        "POST",
+        "/dom",
+        &[("X-Vinted-Bridge", "1")],
+        Some("{not-json"),
+    );
+    assert_eq!(status, 400);
+
+    let dom_payload = json!({
+        "url": "https://www.vinted.de/items/new",
+        "title": "Artikel verkaufen | Vinted",
+        "captured_at": "2026-12-07T16:50:00Z",
+        "note": "Herren / Oberteil & Materialien",
+        "fields": [
+            { "tag": "input", "label": "Titel", "name": "title", "placeholder": "Teile Käufern mit" }
+        ],
+        "open_options": ["Baumwolle", "Leinen", "Wolle"],
+        "overlays": [{"text": "Baumwolle Leinen Wolle"}],
+        "buttons": ["Entwurf speichern", "Hochladen"]
+    })
+    .to_string();
+    let (status, body) = send_http(
+        addr,
+        "POST",
+        "/dom",
+        &[
+            ("X-Vinted-Bridge", "1"),
+            ("Origin", "https://www.vinted.de"),
+        ],
+        Some(&dom_payload),
+    );
+    assert_eq!(status, 200);
+    let resp: Value = serde_json::from_str(&body).unwrap();
+    let saved_name = resp["saved"].as_str().unwrap();
+    assert!(saved_name.ends_with("-herren-oberteil-materialien.json"));
+    assert_eq!(resp["fields"], 1);
+    assert_eq!(resp["open_options"], 3);
+
+    let saved_path = dir.path().join(saved_name);
+    let saved_json: Value =
+        serde_json::from_str(&fs::read_to_string(&saved_path).unwrap()).unwrap();
+    assert_eq!(
+        saved_json["overlays"],
+        json!([{"text": "Baumwolle Leinen Wolle"}])
+    );
+    assert_eq!(
+        saved_json["open_options"],
+        json!(["Baumwolle", "Leinen", "Wolle"])
+    );
+
+    handle.join().unwrap();
+}
+
+#[test]
+fn command_queue_roundtrips_commands_and_saves_returned_dom_snapshot() {
+    let dir = temp_out_dir("bridge-cmd-");
+    let server = BridgeServer::bind(BridgeConfig {
+        addr: "127.0.0.1:0".into(),
+        plan: sample_plan(),
+        out_dir: dir.path().to_path_buf(),
+    })
+    .unwrap();
+    let addr = server.local_addr();
+
+    let handle = thread::spawn(move || {
+        for _ in 0..7 {
+            server.serve_one().unwrap();
+        }
+    });
+
+    let hdr = &[("X-Vinted-Bridge", "1")];
+
+    // 1. Empty queue -> 204 No Content
+    let (status, body) = send_http(addr, "GET", "/commands/next", hdr, None);
+    assert_eq!(status, 204);
+    assert!(body.is_empty());
+
+    // 2. Enqueue a click command -> 202 Accepted
+    let enqueue_body = serde_json::to_string(&BrowserCommand::Click {
+        target: "catalog-select-dropdown-input".into(),
+        exact: true,
+    })
+    .unwrap();
+    let (status, body) = send_http(addr, "POST", "/commands", hdr, Some(&enqueue_body));
+    assert_eq!(status, 202);
+    let enqueued: Value = serde_json::from_str(&body).unwrap();
+    let cmd_id = enqueued["id"].as_u64().unwrap();
+    assert_eq!(enqueued["status"], "pending");
+
+    // 3. Poll command status before execution -> pending
+    let (status, body) = send_http(addr, "GET", &format!("/commands/{cmd_id}"), hdr, None);
+    assert_eq!(status, 200);
+    let pending: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(pending["status"], "pending");
+
+    // 4. Userscript polls /commands/next -> gets command once
+    let (status, body) = send_http(addr, "GET", "/commands/next", hdr, None);
+    assert_eq!(status, 200);
+    let popped: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(popped["id"], cmd_id);
+    assert_eq!(popped["command"]["op"], "click");
+    assert_eq!(popped["command"]["target"], "catalog-select-dropdown-input");
+
+    // 5. Queue is now empty -> 204
+    let (status, _) = send_http(addr, "GET", "/commands/next", hdr, None);
+    assert_eq!(status, 204);
+
+    // 6. Userscript posts execution result + updated DOM snapshot -> 200 & persisted
+    let outcome = json!({
+        "id": cmd_id,
+        "ok": true,
+        "detail": "clicked catalog-select-dropdown-input",
+        "snapshot": {
+            "url": "https://www.vinted.de/items/new",
+            "title": "Artikel verkaufen | Vinted",
+            "captured_at": "2026-12-07T18:40:00Z",
+            "note": "after-catalog-open",
+            "fields": [],
+            "open_options": [{"text": "Damen"}, {"text": "Herren"}],
+            "buttons": []
+        }
+    })
+    .to_string();
+    let (status, _) = send_http(addr, "POST", "/commands/result", hdr, Some(&outcome));
+    assert_eq!(status, 200);
+
+    // 7. Caller polls /commands/{id} -> done with result
+    let (status, body) = send_http(addr, "GET", &format!("/commands/{cmd_id}"), hdr, None);
+    assert_eq!(status, 200);
+    let done: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(done["status"], "done");
+    assert_eq!(done["result"]["ok"], true);
+    assert_eq!(
+        done["result"]["snapshot"]["open_options"][1]["text"],
+        "Herren"
+    );
+
+    let saved_files: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        saved_files
+            .iter()
+            .any(|name| name.ends_with("-after-catalog-open.json")),
+        "expected snapshot to be saved, found: {saved_files:?}"
+    );
+
+    handle.join().unwrap();
+}
+
+#[test]
+fn rejects_publish_button_click_commands() {
+    let dir = temp_out_dir("bridge-safety-");
+    let server = BridgeServer::bind(BridgeConfig {
+        addr: "127.0.0.1:0".into(),
+        plan: sample_plan(),
+        out_dir: dir.path().to_path_buf(),
+    })
+    .unwrap();
+    let addr = server.local_addr();
+
+    let handle = thread::spawn(move || {
+        for _ in 0..4 {
+            server.serve_one().unwrap();
+        }
+    });
+
+    let hdr = &[("X-Vinted-Bridge", "1")];
+
+    for forbidden in ["upload-form-save-button", "Hochladen", "Veröffentlichen"] {
+        let payload = serde_json::to_string(&BrowserCommand::Click {
+            target: forbidden.into(),
+            exact: false,
+        })
+        .unwrap();
+        let (status, body) = send_http(addr, "POST", "/commands", hdr, Some(&payload));
+        assert_eq!(status, 422, "must block publish target: {forbidden}");
+        assert!(body.contains("publish_action_forbidden"));
+    }
+
+    // Queue must still be empty.
+    let (status, _) = send_http(addr, "GET", "/commands/next", hdr, None);
+    assert_eq!(status, 204);
+
+    handle.join().unwrap();
+}
+
+#[test]
+fn bridge_client_executes_attach_photo_and_waits_for_outcome() {
+    let dir = temp_out_dir("bridge-client-");
+    let photo_path = dir.path().join("cos-cropped.jpg");
+    let fake_jpeg = b"\xff\xd8\xff\xe0fake-jpeg-bytes\xff\xd9";
+    fs::write(&photo_path, fake_jpeg).unwrap();
+
+    let server = Arc::new(
+        BridgeServer::bind(BridgeConfig {
+            addr: "127.0.0.1:0".into(),
+            plan: sample_plan(),
+            out_dir: dir.path().to_path_buf(),
+        })
+        .unwrap(),
+    );
+    let addr = server.local_addr();
+
+    // Serve requests until the client finishes.
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_srv = Arc::clone(&stop);
+    let srv = Arc::clone(&server);
+    let srv_handle = thread::spawn(move || {
+        while !stop_srv.load(std::sync::atomic::Ordering::Acquire) {
+            srv.serve_timeout(Duration::from_millis(30)).unwrap();
+        }
+    });
+
+    // Simulate Violentmonkey userscript polling /commands/next and posting /commands/result.
+    let worker_handle = thread::spawn(move || {
+        let hdr = &[("X-Vinted-Bridge", "1")];
+        loop {
+            let (status, body) = send_http(addr, "GET", "/commands/next", hdr, None);
+            if status == 200 {
+                let popped: Value = serde_json::from_str(&body).unwrap();
+                let id = popped["id"].as_u64().unwrap();
+                assert_eq!(popped["command"]["op"], "attach_photo");
+                assert_eq!(popped["command"]["filename"], "cos-cropped.jpg");
+                let decoded = BASE64
+                    .decode(popped["command"]["jpeg_base64"].as_str().unwrap())
+                    .unwrap();
+                assert_eq!(decoded, fake_jpeg);
+
+                let outcome = serde_json::to_string(&CommandOutcome {
+                    id,
+                    ok: true,
+                    detail: "attached 1 photo".into(),
+                    snapshot: None,
+                })
+                .unwrap();
+                let (res_status, _) =
+                    send_http(addr, "POST", "/commands/result", hdr, Some(&outcome));
+                assert_eq!(res_status, 200);
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    });
+
+    let client = BridgeClient::new(format!("http://{addr}"));
+    let outcome = client
+        .attach_photo_file(&photo_path, Duration::from_secs(3))
+        .unwrap();
+    assert!(outcome.ok);
+    assert_eq!(outcome.detail, "attached 1 photo");
+
+    worker_handle.join().unwrap();
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    srv_handle.join().unwrap();
+}

@@ -83,6 +83,17 @@ cargo run -- gui-fill --plan ../tmp/cos-fill-plan.json
 - Bricht bei erkannter Sicherheitsprüfung (`challenge_blocked`) oder Login-Wand (`login_required`) sofort ab, bevor geklickt oder gescrollt wird.
 - Offline-Tests (inkl. Retina-Umrechnung & Scroll-State-Machine): `cargo test --locked --test gui_fill`.
 
+### Lokale DOM-Brücke (auch aus dem Devcontainer: `bridge`)
+
+`bridge` startet einen SOP-/Header-geschützten lokalen HTTP-Server (`src/bridge.rs`, ohne manuelles Token-Kopieren), der mit dem Violentmonkey-Userscript unter [`../vinted-bridge/vinted-bridge.user.js`](../vinted-bridge/vinted-bridge.user.js) im normalen macOS-Firefox spricht:
+
+```sh
+cargo run -- bridge --plan ../tmp/cos-fill-plan.json --addr 0.0.0.0:4720
+```
+
+- Liefert den Plan (`GET /plan`) zum direkten Ausfüllen von Textfeldern aus dem Devcontainer heraus und speichert Live-DOM-Snapshots inkl. offener Dropdown-/Material-Checkbox-Optionen (`POST /dom`) unter `../tmp/vinted-dom/`.
+- Offline-Tests: `cargo test --locked --test bridge`.
+
 ### PoC 1a: Offline-Messung und Zuschnitt
 
 Die Bildverarbeitung (EXIF-Ausrichtung, Zuschnitt und PNG-Ausgabe ohne Metadaten) läuft direkt in Rust über die Crate `image`, ohne externes Bildprogramm. Im Paketordner lässt sich der Bildschritt ohne API und mit synthetischem Foto durchspielen:

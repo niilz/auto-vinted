@@ -1,1 +1,3 @@
 - `check-config` setzt derzeit ohne `RULER_LENGTH_CM` implizit 50 cm. Vor dem Geometrie-PoC fehlende und ausdrücklich gesetzte Referenzlänge unterscheiden, damit bei unlesbarer Skala keine scheinbar gemessenen Maße entstehen.
+- Bridge-Queue: `GET /commands/next` entnimmt einen Auftrag sofort; bei Verbindungsabbruch kann der Status dauerhaft `pending` bleiben. Vor weiteren Upload-Tests Abbruch-/Quittierungsverhalten klären, nicht blind erneut ausführen.
+- `/usr/local/cargo/registry` geht beim Neu-Erstellen des Devcontainers (z. B. nach `forwardPorts`-Änderung) verloren; ein persistentes Volume in `devcontainer.json` würde `cargo --offline` über Container-Rebuilds hinweg lauffähig halten.

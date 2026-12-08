@@ -1,3 +1,4 @@
+use crate::analysis::Analysis;
 use crate::geometry::{Detection, Plan, measurement};
 use image::{
     DynamicImage, ImageDecoder, ImageError, ImageReader, codecs::jpeg::JpegEncoder,
@@ -8,6 +9,7 @@ use std::{error::Error, fs::File, io::Write, path::Path};
 const MIN_UPLOAD_EDGE_PX: u32 = 280;
 const MAX_UPLOAD_EDGE_PX: u32 = 1568;
 const UPLOAD_JPEG_QUALITY: u8 = 88;
+const LISTING_CROP_JPEG_QUALITY: u8 = 90;
 
 pub(crate) struct PreparedUpload {
     pub oriented: DynamicImage,
@@ -84,4 +86,60 @@ pub fn replay_crop(
     cropped.write_with_encoder(PngEncoder::new(&mut png))?;
     File::create_new(output)?.write_all(&png)?;
     Ok(plan)
+}
+
+/// Remove the folding ruler strip from an overview photo using the `[l, t, r, b]`
+/// boxes in `Analysis`, returning `[x, y, width, height]` of the retained region.
+///
+/// Cuts halfway through the clear gap between ruler and garment (whether the ruler
+/// sits above, below, left, or right of the garment) and refuses to cut if the
+/// boxes overlap or exceed image bounds.
+pub fn crop_from_analysis(
+    source: &Path,
+    analysis: &Analysis,
+    output: &Path,
+) -> Result<[u32; 4], Box<dyn Error + Send + Sync>> {
+    let ruler = analysis
+        .ruler_box
+        .ok_or("Kein Zollstock-Bereich (ruler_box) in der Analyse vorhanden")?;
+    let garment = analysis
+        .garment_box
+        .ok_or("Kein Kleidungsstück-Bereich (garment_box) in der Analyse vorhanden")?;
+
+    let image = load_oriented(source)?;
+    let (w, h) = (image.width(), image.height());
+    for [l, t, r, b] in [ruler, garment] {
+        if l >= r || t >= b || r > w || b > h {
+            return Err("Analyse-Box liegt außerhalb der Bildgröße oder ist leer".into());
+        }
+    }
+
+    let [rl, rt, rr, rb] = ruler;
+    let [gl, gt, gr, gb] = garment;
+    let [cx, cy, cw, ch] = if rb <= gt {
+        let mid_y = u32::midpoint(rb, gt);
+        [0, mid_y, w, h - mid_y]
+    } else if gb <= rt {
+        let mid_y = u32::midpoint(gb, rt);
+        [0, 0, w, mid_y]
+    } else if rr <= gl {
+        let mid_x = u32::midpoint(rr, gl);
+        [mid_x, 0, w - mid_x, h]
+    } else if gr <= rl {
+        let mid_x = u32::midpoint(gr, rl);
+        [0, 0, mid_x, h]
+    } else {
+        return Err(
+            "Zollstock- und Kleidungsstück-Box überlappen sich; Zuschnitt abgebrochen".into(),
+        );
+    };
+
+    let cropped = image.crop_imm(cx, cy, cw, ch);
+    let mut jpeg = Vec::new();
+    cropped.write_with_encoder(JpegEncoder::new_with_quality(
+        &mut jpeg,
+        LISTING_CROP_JPEG_QUALITY,
+    ))?;
+    File::create_new(output)?.write_all(&jpeg)?;
+    Ok([cx, cy, cw, ch])
 }

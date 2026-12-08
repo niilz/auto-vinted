@@ -4,16 +4,22 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::ExitCode,
+    time::Duration,
 };
 use vinted_draft::analysis::Analysis;
+use vinted_draft::bridge::{
+    BridgeClient, BridgeConfig, BridgeServer, BrowserCommand, DEFAULT_BRIDGE_ADDR,
+};
 use vinted_draft::config::{Config, Env};
 use vinted_draft::gui_fill::{DraftPlan, JevScreenProber, MacOsDriver, execute_fill_plan};
 use vinted_draft::gui_probe::{DEFAULT_TARGETS, capture_macos_screen, probe_screen};
+use vinted_draft::images::crop_from_analysis;
 use vinted_draft::measure::{MeasureInput, measure_overview};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | gui-probe (--image SCREENSHOT.png | --capture [--delay SEK]) [--targets FELD1,FELD2] [--overlay PFAD] | gui-fill --plan PLAN.json [--browser Firefox] [--max-scrolls 6] [--dry-run]";
+const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
+const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 15;
 
 struct MeasureArgs {
     photo: PathBuf,
@@ -42,6 +48,12 @@ struct GuiFillArgs {
     max_scrolls_override: Option<usize>,
     work_dir: PathBuf,
     dry_run: bool,
+}
+
+struct BridgeArgs {
+    plan_path: PathBuf,
+    addr: String,
+    out_dir: PathBuf,
 }
 
 fn build_jev_client() -> Result<typesafe::blocking::Client, Error> {
@@ -168,6 +180,29 @@ fn parse_gui_fill_args(args: &[OsString]) -> Result<GuiFillArgs, Error> {
     })
 }
 
+fn parse_bridge_args(args: &[OsString]) -> Result<BridgeArgs, Error> {
+    let mut plan_path = None;
+    let mut addr = DEFAULT_BRIDGE_ADDR.to_owned();
+    let mut out_dir = PathBuf::from("../tmp/vinted-dom");
+
+    let mut rest = args[1..].iter();
+    while let Some(flag) = rest.next() {
+        let value = rest.next().ok_or(USAGE)?;
+        match flag.to_str() {
+            Some("--plan") => plan_path = Some(PathBuf::from(value)),
+            Some("--addr") => addr = value.to_str().ok_or(USAGE)?.to_owned(),
+            Some("--out-dir") => out_dir = PathBuf::from(value),
+            _ => return Err(USAGE.into()),
+        }
+    }
+
+    Ok(BridgeArgs {
+        plan_path: plan_path.ok_or(USAGE)?,
+        addr,
+        out_dir,
+    })
+}
+
 fn run_analyze(photo: &Path) -> Result<(), Error> {
     let client = build_jev_client()?;
     eprintln!("provider=jev model={}", vinted_draft::analysis::MODEL);
@@ -252,6 +287,122 @@ fn run_gui_fill(args: &[OsString]) -> Result<(), Error> {
     Ok(())
 }
 
+fn run_bridge(args: &[OsString]) -> Result<(), Error> {
+    let parsed = parse_bridge_args(args)?;
+    let plan: DraftPlan = serde_json::from_str(&fs::read_to_string(&parsed.plan_path)?)?;
+    let server = BridgeServer::bind(BridgeConfig {
+        addr: parsed.addr,
+        plan,
+        out_dir: parsed.out_dir.clone(),
+    })?;
+    eprintln!("bridge listening on http://{}", server.local_addr());
+    eprintln!("dom-out={}", parsed.out_dir.display());
+    eprintln!("Beenden mit Ctrl+C.");
+    server.serve_forever()
+}
+
+fn run_crop(args: &[OsString]) -> Result<(), Error> {
+    // vinted-draft crop FOTO ANALYSIS.json --out PFAD.jpg
+    if args.len() != 5 || args[3].to_str() != Some("--out") {
+        return Err(USAGE.into());
+    }
+    let photo = Path::new(&args[1]);
+    let analysis: Analysis = serde_json::from_str(&fs::read_to_string(&args[2])?)?;
+    let out = Path::new(&args[4]);
+    let [x, y, w, h] = crop_from_analysis(photo, &analysis, out)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "output": out.display().to_string(),
+            "crop_rect": [x, y, w, h],
+        }))?
+    );
+    Ok(())
+}
+
+enum ExecAction {
+    Command(BrowserCommand),
+    Photo(PathBuf),
+}
+
+fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction), Error> {
+    let mut url = format!("http://{DEFAULT_BRIDGE_ADDR}");
+    let mut timeout_secs = DEFAULT_EXEC_TIMEOUT_SECS;
+    let mut idx = 1;
+    while idx < args.len() {
+        match args[idx].to_str() {
+            Some("--url") => {
+                url = args
+                    .get(idx + 1)
+                    .ok_or(USAGE)?
+                    .to_str()
+                    .ok_or(USAGE)?
+                    .to_owned();
+                idx += 2;
+            }
+            Some("--timeout-secs") => {
+                timeout_secs = args
+                    .get(idx + 1)
+                    .ok_or(USAGE)?
+                    .to_str()
+                    .ok_or(USAGE)?
+                    .parse()?;
+                idx += 2;
+            }
+            _ => break,
+        }
+    }
+
+    let sub = args.get(idx).and_then(|s| s.to_str()).ok_or(USAGE)?;
+    let tail = &args[idx + 1..];
+    let action = match sub {
+        "fill" if tail.is_empty() => ExecAction::Command(BrowserCommand::FillPlan),
+        "inspect" if tail.len() <= 1 => {
+            let note = tail
+                .first()
+                .and_then(|s| s.to_str())
+                .unwrap_or("inspect")
+                .to_owned();
+            ExecAction::Command(BrowserCommand::InspectDom { note })
+        }
+        "click" if (1..=2).contains(&tail.len()) => {
+            let target = tail[0].to_str().ok_or(USAGE)?.to_owned();
+            let exact = match tail.get(1).and_then(|s| s.to_str()) {
+                None => false,
+                Some("--exact") => true,
+                _ => return Err(USAGE.into()),
+            };
+            ExecAction::Command(BrowserCommand::Click { target, exact })
+        }
+        "text" if tail.len() == 2 => ExecAction::Command(BrowserCommand::SetText {
+            target: tail[0].to_str().ok_or(USAGE)?.to_owned(),
+            value: tail[1].to_str().ok_or(USAGE)?.to_owned(),
+        }),
+        "key" if tail.len() == 1 => ExecAction::Command(BrowserCommand::PressKey {
+            key: tail[0].to_str().ok_or(USAGE)?.to_owned(),
+        }),
+        "photo" if tail.len() == 1 => ExecAction::Photo(PathBuf::from(&tail[0])),
+        _ => return Err(USAGE.into()),
+    };
+
+    Ok((url, Duration::from_secs(timeout_secs), action))
+}
+
+fn run_bridge_exec(args: &[OsString]) -> Result<(), Error> {
+    let (url, timeout, action) = parse_bridge_exec(args)?;
+    let client = BridgeClient::new(url);
+    let outcome = match action {
+        ExecAction::Command(cmd) => client.exec(&cmd, timeout)?,
+        ExecAction::Photo(path) => client.attach_photo_file(&path, timeout)?,
+    };
+    println!("{}", serde_json::to_string_pretty(&outcome)?);
+    if outcome.ok {
+        Ok(())
+    } else {
+        Err(format!("Browser-Aktion fehlgeschlagen: {}", outcome.detail).into())
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.first().and_then(|s| s.to_str()) {
@@ -259,6 +410,13 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("Analyse fehlgeschlagen: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("crop") => match run_crop(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("Zuschnitt fehlgeschlagen: {err}");
                 ExitCode::FAILURE
             }
         },
@@ -280,6 +438,20 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("GUI-Fill fehlgeschlagen: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("bridge") => match run_bridge(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("Bridge fehlgeschlagen: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("bridge-exec") => match run_bridge_exec(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("Bridge-Befehl fehlgeschlagen: {err}");
                 ExitCode::FAILURE
             }
         },

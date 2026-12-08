@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Vinted Draft Local Bridge
 // @namespace    https://local.auto-vinted
-// @version      0.7.0
+// @version      0.7.1
 // @description  Autonomously executes local vinted-draft DOM commands (photos, text, category & dropdown clicks) on /items/new. Never publishes.
 // @match        https://www.vinted.de/items/new*
 // @grant        GM_xmlhttpRequest
@@ -285,8 +285,23 @@
       if ((!label && !testId) || label.length > 120 || seenBtns.has(key))
         continue;
       seenBtns.add(key);
+      // Associate Vinted's generic reload prompt with a widget if the DOM exposes one.
+      // Only structural test IDs: never log ancestor text, cookies or form contents.
+      let contextIds;
+      if (label === "Seite neu laden") {
+        contextIds = [];
+        for (
+          let node = el;
+          node && contextIds.length < 6;
+          node = node.parentElement
+        ) {
+          const id = node.getAttribute("data-testid");
+          if (id && /^[a-zA-Z0-9_-]{1,100}$/.test(id)) contextIds.push(id);
+        }
+      }
       buttons.push({
         label,
+        context_testids: contextIds,
         id: el.getAttribute("id"),
         data_testid: testId,
         value: el.value ? cleanText(el.value) : undefined,
@@ -518,7 +533,7 @@
     // These are synthetic DOM events, not trusted OS input. Do not retry clicks:
     // a second attempt could toggle an already-open menu closed again.
     const before = el.getAttribute("aria-expanded");
-    const trace = { version: "0.7.0", before };
+    const trace = { version: "0.7.1", before };
     const compatible = el.dispatchEvent(new PointerEvent("pointerdown", init));
     // Give React a turn to commit a pointerdown-driven toggle before sending click.
     await sleep(0);
@@ -793,7 +808,7 @@
           <span id="vd-dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#64748b;"></span>
           <span>vinted-draft Auto-Bridge</span>
         </span>
-        <span style="font-size:10px;color:#94a3b8;">v0.7 · kein Publish</span>
+        <span style="font-size:10px;color:#94a3b8;">v0.7.1 · kein Publish</span>
       </div>
       <div id="vd-status" style="color:#cbd5e1;font-size:11px;line-height:1.35;word-break:break-word;">Verbinde automatisch mit 127.0.0.1:4720…</div>
     `;

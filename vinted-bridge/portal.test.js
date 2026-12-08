@@ -148,3 +148,56 @@ test("failed automatic snapshot reports an error instead of hiding it", async ()
   await timers[0]();
   assert.match(messages.at(-1), /offline/);
 });
+
+test("collects structural ancestor data-testid context only for Vinted reload prompts", () => {
+  const widget = {
+    getAttribute: (name) =>
+      name === "data-testid" ? "package-size-widget" : null,
+    parentElement: {
+      getAttribute: (name) =>
+        name === "data-testid" ? "invalid test id with spaces" : null,
+      parentElement: null,
+    },
+  };
+  const reloadBtn = {
+    textContent: "Seite neu laden",
+    tagName: "BUTTON",
+    value: "",
+    parentElement: widget,
+    closest: () => null,
+    contains: (el) => el === reloadBtn,
+    querySelector: () => null,
+    getAttribute: () => null,
+    hasAttribute: () => false,
+    getBoundingClientRect: () => ({ width: 120, height: 36 }),
+  };
+  const normalBtn = {
+    ...reloadBtn,
+    textContent: "Entwurf speichern",
+    getAttribute: (name) =>
+      name === "data-testid" ? "upload-form-save-draft-button" : null,
+  };
+  const context = {
+    window: {
+      getComputedStyle: () => ({ display: "block" }),
+      location: { href: "https://www.vinted.de/items/new" },
+    },
+    document: {
+      title: "Vinted",
+      readyState: "loading",
+      addEventListener() {},
+      querySelectorAll: (selector) =>
+        selector.includes("button") ? [normalBtn, reloadBtn] : [],
+    },
+  };
+  load(context, "globalThis.snapshot = extractDomSnapshot;");
+  const result = context.snapshot("reload-context");
+  const reloadEntry = result.buttons.find((b) => b.label === "Seite neu laden");
+  const draftEntry = result.buttons.find(
+    (b) => b.label === "Entwurf speichern",
+  );
+  assert.deepEqual(Array.from(reloadEntry?.context_testids ?? []), [
+    "package-size-widget",
+  ]);
+  assert.equal(draftEntry?.context_testids, undefined);
+});

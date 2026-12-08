@@ -1,4 +1,4 @@
-# vinted-bridge (Violentmonkey Userscript `v0.7.0`)
+# vinted-bridge (Violentmonkey Userscript `v0.7.1`)
 
 Autonome lokale DOM-Brücke zwischen deinem normalen Firefox (`https://www.vinted.de/items/new*`) und `vinted-draft bridge` (im Devcontainer oder auf dem Host).
 
@@ -9,7 +9,7 @@ Autonome lokale DOM-Brücke zwischen deinem normalen Firefox (`https://www.vinte
 ## Einmaliges Setup / Update in Firefox (~20 Sekunden)
 
 1. Auf das **Violentmonkey**-Icon klicken → Skript **„Vinted Draft Local Bridge“** bearbeiten (oder per **„+“** neu anlegen).
-2. Den kompletten Inhalt von [`vinted-bridge.user.js`](vinted-bridge.user.js) (`v0.7.0`) einfügen und speichern (`Cmd+S`).
+2. Den kompletten Inhalt von [`vinted-bridge.user.js`](vinted-bridge.user.js) (`v0.7.1`) einfügen und speichern (`Cmd+S`).
 3. `https://www.vinted.de/items/new` einmal neu laden — unten rechts zeigt ein grüner Punkt die aktive Verbindung.
 
 ## Automatisches Öffnen und Optionen
@@ -19,6 +19,14 @@ Ab v0.6.0 erzeugt `bridge-exec click` vor `click()` auch Pointer-/Maus-Ereigniss
 Ab v0.7.0 wird `aria-expanded` vor und nach den Pointer-Ereignissen geprüft. Wenn sich der Zustand bereits geändert hat, unterbleibt das zusätzliche `click()`. Bei einem Menü ohne Zustandsänderung meldet die Bridge einen Fehler statt einen vermeintlichen Erfolg. Die Rückmeldung enthält Skriptversion und Zwischenzustände; sie ersetzt keine Prüfung der geladenen Optionen.
 
 Menücontainer wie `category-list`, die Texte mehrerer Einträge zusammenfassen, werden aus `open_options` entfernt. Der vollständige Text bleibt als Diagnose unter `overlays` verfügbar. Nach Auswahl einer Kategorie muss der DOM erneut ausgelesen werden, weil Unterkategorien und Formularfelder dynamisch nachgeladen werden.
+
+Für einen **bereits geöffneten Kategoriebaum**: `vinted-draft bridge-exec category Herren`. Im Gegensatz zu `click Herren --exact` löst dieser Rust-Befehl den sichtbaren Eintrag auf eine eindeutige aktuelle Button-/Radio-ID auf. Nach genau einem Klick liest er den DOM erneut. Ein unverändertes Menü oder die bekannte Vinted-Fehlermeldung gilt nicht als Erfolg. Bei bereits sichtbarem Fehler bleibt der Aufruf rein lesend. Er repariert keine serverseitigen Fehler.
+
+Für die spätere Attributauswahl: Farben laut aktuellem Formular höchstens zwei. Material separat als Mehrfachauswahl behandeln; Jev darf nur belegte Materialien aus den angebotenen Optionen vorschlagen (Etikett oder Nutzernotiz). Das tatsächliche Limit aus dem geöffneten Materialfeld prüfen, nicht vom Farbfeld übernehmen.
+
+## Diagnose aus Rust, ohne Browser-Klick
+
+`vinted-draft bridge-exec inspect diagnose > tmp/inspect.json 2> tmp/inspect.log` liest den DOM, ohne ihn zu verändern (vom Repo-Stamm, `tmp/` vorher anlegen). Auf stderr stehen JSON-Ereignisse `bridge.enqueued`, `bridge.completed` bzw. `bridge.timeout` mit Befehls-ID; `bridge.dom_observed` enthält den Browserzeitpunkt und Hinweise auf Vinteds generische Fehleranzeige. Ein erfolgreicher Transport heißt nicht, dass die Seite fehlerfrei ist. CLI-Fehlermeldungen können zusätzlich als Klartext erscheinen. Hermes oder ein anderer Orchestrator kann diese Ereignisse erfassen; ein Agent ist dafür nicht nötig. Ab Userscript 0.7.1 meldet `context_testids` die nächstgelegenen Test-IDs des Neuladen-Buttons (`[]`: keine vorhanden, `null`: nicht erfasst). Das liefert DOM-Kontext, keine interne Vinted-Fehlerursache. Snapshots auf stdout können private Formulardaten enthalten und gehören nicht in öffentliche Logs.
 
 ## Automatische Menü-Snapshots
 

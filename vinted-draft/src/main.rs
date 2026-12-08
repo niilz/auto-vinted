@@ -18,7 +18,7 @@ use vinted_draft::measure::{MeasureInput, measure_overview};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
+const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
 const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 15;
 
 struct MeasureArgs {
@@ -323,6 +323,7 @@ fn run_crop(args: &[OsString]) -> Result<(), Error> {
 enum ExecAction {
     Command(BrowserCommand),
     Photo(PathBuf),
+    Category(String),
 }
 
 fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction), Error> {
@@ -356,6 +357,9 @@ fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction)
     let sub = args.get(idx).and_then(|s| s.to_str()).ok_or(USAGE)?;
     let tail = &args[idx + 1..];
     let action = match sub {
+        "category" if tail.len() == 1 => {
+            ExecAction::Category(tail[0].to_str().ok_or(USAGE)?.to_owned())
+        }
         "fill" if tail.is_empty() => ExecAction::Command(BrowserCommand::FillPlan),
         "inspect" if tail.len() <= 1 => {
             let note = tail
@@ -394,6 +398,33 @@ fn run_bridge_exec(args: &[OsString]) -> Result<(), Error> {
     let outcome = match action {
         ExecAction::Command(cmd) => client.exec(&cmd, timeout)?,
         ExecAction::Photo(path) => client.attach_photo_file(&path, timeout)?,
+        ExecAction::Category(label) => {
+            let inspect = |note: &str| -> Result<_, Error> {
+                let result =
+                    client.exec(&BrowserCommand::InspectDom { note: note.into() }, timeout)?;
+                if !result.ok {
+                    return Err(result.detail.into());
+                }
+                result.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
+            };
+            let before = inspect("before-category")?;
+            let id = vinted_draft::category::category_target(&before, &label)?;
+            let mut action = client.exec(
+                &BrowserCommand::Click {
+                    target: id.into(),
+                    exact: true,
+                },
+                timeout,
+            )?;
+            if !action.ok {
+                return Err(action.detail.into());
+            }
+            // Inspect again, rather than trusting a click on a text node or a stale menu.
+            let after = inspect("after-category")?;
+            vinted_draft::category::verify_category_step(&before, &after, &label)?;
+            action.snapshot = Some(after);
+            action
+        }
     };
     println!("{}", serde_json::to_string_pretty(&outcome)?);
     if outcome.ok {

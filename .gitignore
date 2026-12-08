@@ -1,6 +1,7 @@
 # devcontainer stuff
 .local
 AGENTS.md
+HANDOVER.md
 
 # Python and local data
 .venv/

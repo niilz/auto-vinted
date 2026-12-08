@@ -18,6 +18,12 @@
 
 `lib.rs` ist der Einstieg in den Core. CLI und ein optionaler späterer HTTP-Wrapper benutzen denselben Workflow. Hermes/n8n kümmern sich um Trigger, Dateieingang und Rückmeldungen, nicht um Bildkalibrierung oder Browserlogik.
 
+## Material aus Etikett und Live-Optionen (geplant)
+
+1. Je Foto getrennt fragen, ob eine Faserzusammensetzung sichtbar ist (`Noul`), und deren Position lokalisieren (`Box`, nur bei bestätigter Präsenz verwenden). Ein reines Waschsymboletikett oder Markenlogo ist kein Beleg. Ausschnitt lokal aus dem aufrecht orientierten Original erzeugen; den Rest der Galerie nicht erneut übertragen.
+2. Nach Wahl der Endkategorie die tatsächlich verfügbaren Material-Checkboxen samt Auswahlgrenze aus dem Live-DOM sammeln. Dem Modell den Etikettausschnitt einmal als gemeinsamen Kontext geben. Je Option eine unabhängige `Noul`-Frage, z. B. „Nennt die Faserzusammensetzung auf diesem Etikett Baumwolle (Cotton)?“, plus getrennte Lesbarkeitsfrage. Mehrere gleichzeitig positive Antworten sind zulässig; keine exklusive `Choice` und nicht ein HTTP-Aufruf pro Material. Bei langen Listen nur bei Bedarf in begrenzte Pakete teilen.
+3. Rust prüft Lesbarkeit, Antwortwahrscheinlichkeit, eindeutige Zuordnung und tatsächliches DOM-Limit. Nur belegte Optionen setzen; bei widersprüchlichen Etiketten, unklarer Zuordnung von Oberstoff/Futter oder zu vielen Treffern nichts willkürlich auswählen, sondern Prüfhinweis. Herkunft (Foto/Ausschnitt) und bestätigte Werte im Analyseartefakt wiederverwenden. Fehlende Angaben verhindern den Draft nicht, sofern das Formular sie nicht verlangt. Kein zusätzlicher OCR-/LLM-Aufruf im Standardweg; nur bei Bedarf für wortgetreue Prozentangaben oder mit ausdrücklich freigegebenem Fallback. Für Farben gilt die separate Formulargrenze (im COS-Test: maximal zwei).
+
 ## Nachweis pro Ausbaustufe
 
 1. **Vision/Crop:** Mit festen Anbieterantworten Fallback, Maßstab, unlesbare Marken und einen überlappenden Schnitt offline testen. Einen bewusst gestarteten Live-Lauf am Referenzfoto mit bekannten Maßen vergleichen.

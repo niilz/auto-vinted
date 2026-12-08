@@ -386,7 +386,21 @@ impl BridgeClient {
             .as_u64()
             .ok_or("Antwort enthielt keine gültige Befehls-ID")?;
 
-        let deadline = Instant::now() + timeout;
+        // Keep payloads (photos, field values) out of operational logs.
+        let op = match cmd {
+            BrowserCommand::InspectDom { .. } => "inspect_dom",
+            BrowserCommand::FillPlan => "fill_plan",
+            BrowserCommand::SetText { .. } => "set_text",
+            BrowserCommand::Click { .. } => "click",
+            BrowserCommand::PressKey { .. } => "press_key",
+            BrowserCommand::AttachPhoto { .. } => "attach_photo",
+        };
+        let started = Instant::now();
+        eprintln!(
+            "{}",
+            json!({"event":"bridge.enqueued", "command_id":id,"op":op})
+        );
+        let deadline = started + timeout;
         let poll_path = format!("/commands/{id}");
         while Instant::now() < deadline {
             let (poll_status, poll_body) = self.request("GET", &poll_path, None)?;
@@ -394,13 +408,24 @@ impl BridgeClient {
                 let val: Value = serde_json::from_str(&poll_body)?;
                 if val["status"] == "done" {
                     let outcome: CommandOutcome = serde_json::from_value(val["result"].clone())?;
+                    eprintln!(
+                        "{}",
+                        json!({"event":"bridge.completed", "command_id":id,"op":op,"ok":outcome.ok,"elapsed_ms":started.elapsed().as_millis()})
+                    );
+                    if let Some(snapshot) = &outcome.snapshot {
+                        eprintln!("{}", crate::category::snapshot_log(snapshot, id));
+                    }
                     return Ok(outcome);
                 }
             }
             thread::sleep(CLIENT_POLL_INTERVAL);
         }
+        eprintln!(
+            "{}",
+            json!({"event":"bridge.timeout","command_id":id,"op":op,"elapsed_ms":started.elapsed().as_millis()})
+        );
         Err(
-            "Zeitüberschreitung beim Warten auf Firefox-Userscript (ist https://www.vinted.de/items/new geöffnet und Userscript v0.3.0 aktiv?)"
+            "Zeitüberschreitung beim Warten auf Firefox-Userscript (ist https://www.vinted.de/items/new geöffnet?)"
                 .into(),
         )
     }

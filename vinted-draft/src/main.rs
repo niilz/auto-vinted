@@ -35,10 +35,14 @@ use vinted_draft::measure::{
     },
     measure_overview,
 };
+use vinted_draft::workflow::{
+    DraftWorkflowRequest, LiveWorkflowBridge, run_draft_workflow, save_draft_on_bridge,
+    select_package_size_on_bridge,
+};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category FOTO [--root Herren] | auto-materials [--max-select N] [--crop-out PFAD.jpg] FOTO... | auto-attributes [--photo FOTO] [--brand NAME] [--size GROESSE] [--condition ZUSTAND] | auto-labels [--brand-candidates A,B] [--brand-crop-out PFAD.jpg] [--size-crop-out PFAD.jpg] FOTO... | auto-measurements [--inspect-only | [--report PFAD.json] [--set NAME=CM ...]] | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
+const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | create --photo PFAD... [--overview PFAD] [--root Herren] [--title ...] [--description ...] [--price ...] [--brand ...] [--size ...] [--condition ...] [--measurements-report PFAD.json] [--measure NAME=CM...] [--package-size NAME] [--save-draft] [--url http://127.0.0.1:4720] | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category | auto-materials | auto-attributes | auto-labels | auto-measurements | package-size NAME | save-draft | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
 const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 15;
 
 struct MeasureArgs {
@@ -367,6 +371,8 @@ enum ExecAction {
         report_path: Option<PathBuf>,
         overrides: BTreeMap<String, f64>,
     },
+    PackageSize(String),
+    SaveDraft,
 }
 
 fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction), Error> {
@@ -525,6 +531,10 @@ fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction)
                 overrides,
             }
         }
+        "package-size" if tail.len() == 1 => {
+            ExecAction::PackageSize(tail[0].to_str().ok_or(USAGE)?.to_owned())
+        }
+        "save-draft" if tail.is_empty() => ExecAction::SaveDraft,
         "category" if tail.len() == 1 => {
             ExecAction::Category(tail[0].to_str().ok_or(USAGE)?.to_owned())
         }
@@ -630,12 +640,32 @@ fn run_bridge_exec(args: &[OsString]) -> Result<(), Error> {
             &overrides,
         );
     }
+    if let ExecAction::PackageSize(wanted) = action {
+        let mut live = LiveWorkflowBridge::new(&client, timeout);
+        let chosen = select_package_size_on_bridge(&mut live, &wanted)?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "package_size": chosen }))?
+        );
+        return Ok(());
+    }
+    if matches!(action, ExecAction::SaveDraft) {
+        let mut live = LiveWorkflowBridge::new(&client, timeout);
+        save_draft_on_bridge(&mut live)?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "draft_saved": true }))?
+        );
+        return Ok(());
+    }
     let outcome = match action {
         ExecAction::AutoCategory { .. }
         | ExecAction::AutoMaterials { .. }
         | ExecAction::AutoAttributes { .. }
         | ExecAction::AutoLabels { .. }
-        | ExecAction::AutoMeasurements { .. } => unreachable!(),
+        | ExecAction::AutoMeasurements { .. }
+        | ExecAction::PackageSize(_)
+        | ExecAction::SaveDraft => unreachable!(),
         ExecAction::Command(cmd) => client.exec(&cmd, timeout)?,
         ExecAction::Photo(path) => client.attach_photo_file(&path, timeout)?,
         ExecAction::Category(label) => {
@@ -836,9 +866,132 @@ fn run_materials(args: &[OsString]) -> Result<(), Error> {
     Ok(())
 }
 
+struct CreateArgs {
+    url: String,
+    timeout: Duration,
+    overview_photo: Option<PathBuf>,
+    request: DraftWorkflowRequest,
+}
+
+fn parse_create_args(args: &[OsString]) -> Result<CreateArgs, Error> {
+    let mut url = format!("http://{DEFAULT_BRIDGE_ADDR}");
+    let mut timeout_secs = DEFAULT_EXEC_TIMEOUT_SECS;
+    let mut overview_photo = None;
+    let mut request = DraftWorkflowRequest {
+        root_category: DEFAULT_ROOT_CATEGORY.to_owned(),
+        ..DraftWorkflowRequest::default()
+    };
+
+    let mut rest = args[1..].iter();
+    while let Some(flag) = rest.next() {
+        match flag.to_str() {
+            Some("--save-draft") => request.save_draft = true,
+            Some("--url") => url = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.to_owned(),
+            Some("--timeout-secs") => {
+                timeout_secs = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.parse()?;
+            }
+            Some("--photo") => request
+                .photos
+                .push(PathBuf::from(rest.next().ok_or(USAGE)?)),
+            Some("--overview") => overview_photo = Some(PathBuf::from(rest.next().ok_or(USAGE)?)),
+            Some("--root") => {
+                request.root_category = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.to_owned();
+            }
+            Some("--title") => {
+                request.title = Some(rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.to_owned());
+            }
+            Some("--description") => {
+                request.description =
+                    Some(rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.to_owned());
+            }
+            Some("--price") => {
+                request.price = Some(rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.to_owned());
+            }
+            Some("--brand") => {
+                request.brand = Some(rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.to_owned());
+            }
+            Some("--size") => {
+                request.size = Some(rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.to_owned());
+            }
+            Some("--condition") => {
+                request.condition =
+                    Some(rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.to_owned());
+            }
+            Some("--package-size") => {
+                request.package_size =
+                    Some(rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.to_owned());
+            }
+            Some("--measurements-report") => {
+                let path = PathBuf::from(rest.next().ok_or(USAGE)?);
+                let report: MeasurementReport = serde_json::from_str(&fs::read_to_string(path)?)?;
+                request
+                    .measurements
+                    .extend(values_from_measure_report(&report));
+            }
+            Some("--measure") => {
+                let raw = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?;
+                let (k, v) = raw.split_once('=').ok_or(USAGE)?;
+                request
+                    .measurements
+                    .insert(k.trim().to_owned(), v.trim().parse::<f64>()?);
+            }
+            _ => return Err(USAGE.into()),
+        }
+    }
+
+    Ok(CreateArgs {
+        url,
+        timeout: Duration::from_secs(timeout_secs),
+        overview_photo,
+        request,
+    })
+}
+
+fn run_create(args: &[OsString]) -> Result<(), Error> {
+    let parsed = parse_create_args(args)?;
+    let bridge_client = BridgeClient::new(parsed.url);
+    let mut live_bridge = LiveWorkflowBridge::new(&bridge_client, parsed.timeout);
+    let overview = parsed
+        .overview_photo
+        .as_deref()
+        .or_else(|| parsed.request.photos.first().map(PathBuf::as_path));
+
+    let report = if let Some(photo) = overview {
+        let jev_client = build_jev_client()?;
+        let mut cat_chooser = JevCategoryChooser::new(&jev_client, photo)?;
+        let mut color_chooser = JevColorChooser::new(&jev_client, photo)?;
+        let photos_for_mat = parsed.request.photos.clone();
+        let mat_cfg = MaterialOptionsConfig::default();
+        run_draft_workflow(
+            &mut live_bridge,
+            Some(&mut cat_chooser),
+            Some(&mut color_chooser),
+            Some(|options: &[vinted_draft::materials::MaterialOption]| {
+                analyze_materials(&jev_client, &photos_for_mat, options, &mat_cfg)
+            }),
+            &parsed.request,
+        )?
+    } else {
+        type NoMatFn = fn(
+            &[vinted_draft::materials::MaterialOption],
+        ) -> Result<vinted_draft::materials::MaterialAnalysis, Error>;
+        run_draft_workflow::<NoMatFn>(&mut live_bridge, None, None, None, &parsed.request)?
+    };
+
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.first().and_then(|s| s.to_str()) {
+        Some("create") => match run_create(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("Entwurf-Workflow fehlgeschlagen: {err}");
+                ExitCode::FAILURE
+            }
+        },
         Some("analyze") if args.len() == 2 => match run_analyze(Path::new(&args[1])) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {

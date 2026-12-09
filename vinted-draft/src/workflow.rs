@@ -1,0 +1,414 @@
+//! End-to-end local Vinted draft workflow orchestrating verified photo upload,
+//! dynamic Jev category traversal, material-label matching, attributes, dynamic
+//! measurement inputs, package size, and optional draft saving (never publishing).
+
+use crate::attributes::{
+    AttributeApplyReport, AttributeBridge, AttributeRequest, ColorChooser,
+    apply_attributes_to_bridge,
+};
+use crate::bridge::{BridgeClient, BrowserCommand, DomSnapshot};
+use crate::category_tree::{
+    CategoryBridge, CategoryChooser, CategorySelectionReport, CategoryTreeConfig,
+    select_category_tree,
+};
+use crate::materials::{
+    MaterialAnalysis, MaterialApplyReport, MaterialBridge, MaterialOption,
+    apply_materials_to_bridge,
+};
+use crate::measure::bridge::{MeasurementApplyReport, apply_measurements_to_bridge};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
+pub const SAVE_DRAFT_BUTTON_TESTID: &str = "upload-form-save-draft-button";
+const TITLE_TESTID: &str = "title--input";
+const DESCRIPTION_TESTID: &str = "description--input";
+const PRICE_TESTID: &str = "price-input--input";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageSizeOption {
+    pub target_id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DraftWorkflowRequest {
+    pub photos: Vec<PathBuf>,
+    pub root_category: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub price: Option<String>,
+    pub brand: Option<String>,
+    pub size: Option<String>,
+    pub condition: Option<String>,
+    pub measurements: BTreeMap<String, f64>,
+    pub package_size: Option<String>,
+    /// Explicitly opt in to clicking `Entwurf speichern` (`upload-form-save-draft-button`).
+    /// Publishing (`upload-form-save-button` / `Hochladen`) is never supported.
+    pub save_draft: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DraftWorkflowReport {
+    pub photos_uploaded: usize,
+    pub text_fields_filled: Vec<String>,
+    pub category: Option<CategorySelectionReport>,
+    pub materials: Option<MaterialApplyReport>,
+    pub attributes: Option<AttributeApplyReport>,
+    pub measurements: Option<MeasurementApplyReport>,
+    pub package_size: Option<String>,
+    pub draft_saved: bool,
+    pub warnings: Vec<String>,
+}
+
+/// Unified browser bridge interface implemented by `LiveWorkflowBridge` and
+/// deterministic test doubles.
+pub trait WorkflowBridge {
+    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error>;
+    fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error>;
+    fn set_text(&mut self, target: &str, value: &str) -> Result<DomSnapshot, Error>;
+    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error>;
+    fn attach_photo(&mut self, path: &Path) -> Result<DomSnapshot, Error>;
+}
+
+pub struct LiveWorkflowBridge<'a> {
+    client: &'a BridgeClient,
+    timeout: Duration,
+}
+
+impl<'a> LiveWorkflowBridge<'a> {
+    pub fn new(client: &'a BridgeClient, timeout: Duration) -> Self {
+        Self { client, timeout }
+    }
+
+    fn exec_checked(&self, cmd: &BrowserCommand) -> Result<DomSnapshot, Error> {
+        let outcome = self.client.exec(cmd, self.timeout)?;
+        if !outcome.ok {
+            return Err(outcome.detail.into());
+        }
+        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
+    }
+}
+
+impl WorkflowBridge for LiveWorkflowBridge<'_> {
+    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error> {
+        self.exec_checked(&BrowserCommand::InspectDom {
+            note: note.to_owned(),
+        })
+    }
+
+    fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error> {
+        self.exec_checked(&BrowserCommand::Click {
+            target: target.to_owned(),
+            exact: true,
+        })
+    }
+
+    fn set_text(&mut self, target: &str, value: &str) -> Result<DomSnapshot, Error> {
+        self.exec_checked(&BrowserCommand::SetText {
+            target: target.to_owned(),
+            value: value.to_owned(),
+        })
+    }
+
+    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error> {
+        self.exec_checked(&BrowserCommand::PressKey {
+            key: key.to_owned(),
+        })
+    }
+
+    fn attach_photo(&mut self, path: &Path) -> Result<DomSnapshot, Error> {
+        let outcome = self.client.attach_photo_file(path, self.timeout)?;
+        if !outcome.ok {
+            return Err(outcome.detail.into());
+        }
+        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
+    }
+}
+
+struct BridgeAdapter<'a, B: WorkflowBridge + ?Sized>(&'a mut B);
+
+impl<B: WorkflowBridge + ?Sized> CategoryBridge for BridgeAdapter<'_, B> {
+    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error> {
+        self.0.inspect(note)
+    }
+    fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error> {
+        self.0.click_id(target)
+    }
+}
+
+impl<B: WorkflowBridge + ?Sized> MaterialBridge for BridgeAdapter<'_, B> {
+    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error> {
+        self.0.inspect(note)
+    }
+    fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error> {
+        self.0.click_id(target)
+    }
+    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error> {
+        self.0.press_key(key)
+    }
+}
+
+impl<B: WorkflowBridge + ?Sized> AttributeBridge for BridgeAdapter<'_, B> {
+    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error> {
+        self.0.inspect(note)
+    }
+    fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error> {
+        self.0.click_id(target)
+    }
+    fn set_text(&mut self, target: &str, value: &str) -> Result<DomSnapshot, Error> {
+        self.0.set_text(target, value)
+    }
+    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error> {
+        self.0.press_key(key)
+    }
+}
+
+fn ensure_no_vinted_error(dom: &DomSnapshot) -> Result<(), &'static str> {
+    let has_reload = dom.buttons.iter().any(|b| b["label"] == "Seite neu laden");
+    let has_banner = dom.open_options.iter().any(|o| {
+        o["text"]
+            .as_str()
+            .is_some_and(|s| s.contains("Sorry, etwas ist schiefgelaufen"))
+    });
+    if has_reload || has_banner {
+        return Err("Vinted zeigt einen Fehler. Workflow abgebrochen, kein Neuladen.");
+    }
+    Ok(())
+}
+
+/// Count uploaded photo thumbnails via Vinted's `media-select-grid-delete-button-*` buttons.
+pub fn extract_uploaded_photo_count(dom: &DomSnapshot) -> usize {
+    let ids: BTreeSet<&str> = dom
+        .buttons
+        .iter()
+        .filter_map(|b| b["data_testid"].as_str())
+        .filter(|id| {
+            id.strip_prefix("media-select-grid-delete-button-")
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
+        })
+        .collect();
+    ids.len()
+}
+
+/// Extract visible Vinted package-size cells (`<digits>-package-size--cell`).
+pub fn extract_package_sizes(dom: &DomSnapshot) -> Vec<PackageSizeOption> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for btn in &dom.buttons {
+        let Some(testid) = btn["data_testid"].as_str() else {
+            continue;
+        };
+        let Some(prefix) = testid.strip_suffix("-package-size--cell") else {
+            continue;
+        };
+        if prefix.is_empty() || !prefix.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        if !seen.insert(testid.to_owned()) {
+            continue;
+        }
+        let raw_label = btn["label"].as_str().unwrap_or("").trim();
+        let short_label = raw_label
+            .split("Für Artikel")
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(raw_label)
+            .to_owned();
+        out.push(PackageSizeOption {
+            target_id: testid.to_owned(),
+            label: short_label,
+        });
+    }
+    out
+}
+
+/// Upload each photo via the bridge and verify that Vinted's thumbnail count
+/// increases by 1 for every uploaded file.
+pub fn upload_photos_to_bridge(
+    bridge: &mut dyn WorkflowBridge,
+    photos: &[PathBuf],
+) -> Result<usize, Error> {
+    if photos.is_empty() {
+        return Ok(0);
+    }
+    let mut current = bridge.inspect("workflow-photos-start")?;
+    ensure_no_vinted_error(&current)?;
+    let mut count = extract_uploaded_photo_count(&current);
+    let mut uploaded = 0usize;
+
+    for photo in photos {
+        let _ = bridge.attach_photo(photo)?;
+        let after = bridge.inspect("workflow-photo-after")?;
+        ensure_no_vinted_error(&after)?;
+        let next_count = extract_uploaded_photo_count(&after);
+        if next_count <= count {
+            return Err(format!(
+                "Foto {} wurde im Vinted-Formular nicht als Thumbnail bestätigt (Anzahl blieb {count}).",
+                photo.display()
+            )
+            .into());
+        }
+        count = next_count;
+        uploaded += 1;
+        current = after;
+    }
+    let _ = current;
+    Ok(uploaded)
+}
+
+/// Select a package size cell (`*-package-size--cell`) matching `wanted` (case-insensitive).
+pub fn select_package_size_on_bridge(
+    bridge: &mut dyn WorkflowBridge,
+    wanted: &str,
+) -> Result<String, Error> {
+    let before = bridge.inspect("workflow-package-size-start")?;
+    ensure_no_vinted_error(&before)?;
+    let options = extract_package_sizes(&before);
+    let chosen = options
+        .into_iter()
+        .find(|o| o.label.eq_ignore_ascii_case(wanted))
+        .ok_or_else(|| format!("Paketgröße \"{wanted}\" nicht im Formular gefunden"))?;
+    let _ = bridge.click_id(&chosen.target_id)?;
+    let after = bridge.inspect("workflow-package-size-after")?;
+    ensure_no_vinted_error(&after)?;
+    Ok(chosen.label)
+}
+
+/// Click Vinted's `Entwurf speichern` button (`upload-form-save-draft-button`).
+/// Never touches `upload-form-save-button` (`Hochladen`).
+pub fn save_draft_on_bridge(bridge: &mut dyn WorkflowBridge) -> Result<(), Error> {
+    let before = bridge.inspect("workflow-save-draft-start")?;
+    ensure_no_vinted_error(&before)?;
+    let has_draft_btn = before
+        .buttons
+        .iter()
+        .any(|b| b["data_testid"] == SAVE_DRAFT_BUTTON_TESTID);
+    if !has_draft_btn {
+        return Err(
+            "Button 'Entwurf speichern' (upload-form-save-draft-button) nicht sichtbar.".into(),
+        );
+    }
+    let _ = bridge.click_id(SAVE_DRAFT_BUTTON_TESTID)?;
+    Ok(())
+}
+
+/// Execute the full local draft creation workflow on an open `/items/new` tab.
+#[allow(clippy::too_many_arguments)]
+pub fn run_draft_workflow<F>(
+    bridge: &mut dyn WorkflowBridge,
+    category_chooser: Option<&mut dyn CategoryChooser>,
+    color_chooser: Option<&mut dyn ColorChooser>,
+    mut material_resolver: Option<F>,
+    request: &DraftWorkflowRequest,
+) -> Result<DraftWorkflowReport, Error>
+where
+    F: FnMut(&[MaterialOption]) -> Result<MaterialAnalysis, Error>,
+{
+    let mut warnings = Vec::new();
+    let photos_uploaded = upload_photos_to_bridge(bridge, &request.photos)?;
+
+    let mut text_fields_filled = Vec::new();
+    for (testid, label, val) in [
+        (TITLE_TESTID, "Titel", request.title.as_deref()),
+        (
+            DESCRIPTION_TESTID,
+            "Beschreibung",
+            request.description.as_deref(),
+        ),
+        (PRICE_TESTID, "Preis", request.price.as_deref()),
+    ] {
+        if let Some(text) = val {
+            let _ = bridge.set_text(testid, text)?;
+            text_fields_filled.push(label.to_owned());
+        }
+    }
+
+    let category = if let Some(chooser) = category_chooser {
+        let mut adapter = BridgeAdapter(bridge);
+        let cfg = CategoryTreeConfig {
+            root_category: if request.root_category.is_empty() {
+                "Herren".into()
+            } else {
+                request.root_category.clone()
+            },
+            ..CategoryTreeConfig::default()
+        };
+        let cat = select_category_tree(&mut adapter, chooser, &cfg)?;
+        warnings.extend(cat.warnings.clone());
+        Some(cat)
+    } else {
+        None
+    };
+
+    let materials = if let Some(resolve) = material_resolver.as_mut() {
+        let mut adapter = BridgeAdapter(bridge);
+        let mat = apply_materials_to_bridge(&mut adapter, resolve)?;
+        warnings.extend(mat.analysis.warnings.clone());
+        Some(mat)
+    } else {
+        None
+    };
+
+    let attributes = if color_chooser.is_some()
+        || request.brand.is_some()
+        || request.size.is_some()
+        || request.condition.is_some()
+    {
+        let mut adapter = BridgeAdapter(bridge);
+        let attr = apply_attributes_to_bridge(
+            &mut adapter,
+            color_chooser,
+            &AttributeRequest {
+                brand: request.brand.clone(),
+                size: request.size.clone(),
+                condition: request.condition.clone(),
+            },
+        )?;
+        warnings.extend(attr.warnings.clone());
+        warnings.extend(attr.skipped.clone());
+        Some(attr)
+    } else {
+        None
+    };
+
+    let measurements = if !request.measurements.is_empty() {
+        let mut adapter = BridgeAdapter(bridge);
+        let meas = apply_measurements_to_bridge(&mut adapter, &request.measurements)?;
+        warnings.extend(meas.warnings.clone());
+        Some(meas)
+    } else {
+        None
+    };
+
+    let package_size = if let Some(pkg) = &request.package_size {
+        Some(select_package_size_on_bridge(bridge, pkg)?)
+    } else {
+        None
+    };
+
+    let draft_saved = if request.save_draft {
+        save_draft_on_bridge(bridge)?;
+        true
+    } else {
+        false
+    };
+
+    Ok(DraftWorkflowReport {
+        photos_uploaded,
+        text_fields_filled,
+        category,
+        materials,
+        attributes,
+        measurements,
+        package_size,
+        draft_saved,
+        warnings,
+    })
+}

@@ -1,4 +1,5 @@
 pub mod analysis;
+pub mod attributes;
 pub mod bridge;
 pub mod category;
 pub mod category_tree;

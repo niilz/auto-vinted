@@ -7,6 +7,7 @@
 //! and optionally renders a visual verification overlay — with zero hardcoded
 //! computer-vision thresholds or garment heuristics.
 
+pub mod bridge;
 pub mod overlay;
 
 pub use overlay::render_overlay;

@@ -8,7 +8,8 @@ use std::{
 };
 use vinted_draft::analysis::Analysis;
 use vinted_draft::attributes::{
-    AttributeRequest, JevColorChooser, LiveAttributeBridge, apply_attributes_to_bridge,
+    AttributeBridge, AttributeRequest, BRAND_TRIGGER_TESTID, JevColorChooser, LiveAttributeBridge,
+    SIZE_TRIGGER_TESTID, apply_attributes_to_bridge, extract_brand_options, extract_size_options,
 };
 use vinted_draft::bridge::{
     BridgeClient, BridgeConfig, BridgeServer, BrowserCommand, DEFAULT_BRIDGE_ADDR, DomSnapshot,
@@ -21,6 +22,7 @@ use vinted_draft::config::{Config, Env};
 use vinted_draft::gui_fill::{DraftPlan, JevScreenProber, MacOsDriver, execute_fill_plan};
 use vinted_draft::gui_probe::{DEFAULT_TARGETS, capture_macos_screen, probe_screen};
 use vinted_draft::images::crop_from_analysis;
+use vinted_draft::labels::{LabelDetectConfig, analyze_brand_and_size};
 use vinted_draft::materials::{
     LiveMaterialBridge, MaterialOptionsConfig, analyze_materials, apply_materials_to_bridge,
     extract_material_options,
@@ -29,7 +31,7 @@ use vinted_draft::measure::{MeasureInput, measure_overview};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category FOTO [--root Herren] | auto-materials [--max-select N] [--crop-out PFAD.jpg] FOTO... | auto-attributes [--photo FOTO] [--brand NAME] [--size GROESSE] [--condition ZUSTAND] | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
+const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category FOTO [--root Herren] | auto-materials [--max-select N] [--crop-out PFAD.jpg] FOTO... | auto-attributes [--photo FOTO] [--brand NAME] [--size GROESSE] [--condition ZUSTAND] | auto-labels [--brand-candidates A,B] [--brand-crop-out PFAD.jpg] [--size-crop-out PFAD.jpg] FOTO... | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
 const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 15;
 
 struct MeasureArgs {
@@ -348,6 +350,11 @@ enum ExecAction {
         photo: Option<PathBuf>,
         request: AttributeRequest,
     },
+    AutoLabels {
+        photos: Vec<PathBuf>,
+        extra_brands: Vec<String>,
+        config: LabelDetectConfig,
+    },
 }
 
 fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction), Error> {
@@ -443,6 +450,41 @@ fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction)
             }
             ExecAction::AutoAttributes { photo, request }
         }
+        "auto-labels" => {
+            let mut photos = Vec::new();
+            let mut extra_brands = Vec::new();
+            let mut config = LabelDetectConfig::default();
+            let mut rest = tail.iter();
+            while let Some(arg) = rest.next() {
+                match arg.to_str() {
+                    Some("--brand-candidates") => {
+                        let raw = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?;
+                        extra_brands.extend(
+                            raw.split(',')
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned),
+                        );
+                    }
+                    Some("--brand-crop-out") => {
+                        config.brand_crop_out = Some(PathBuf::from(rest.next().ok_or(USAGE)?));
+                    }
+                    Some("--size-crop-out") => {
+                        config.size_crop_out = Some(PathBuf::from(rest.next().ok_or(USAGE)?));
+                    }
+                    Some(flag) if flag.starts_with("--") => return Err(USAGE.into()),
+                    _ => photos.push(PathBuf::from(arg)),
+                }
+            }
+            if photos.is_empty() {
+                return Err(USAGE.into());
+            }
+            ExecAction::AutoLabels {
+                photos,
+                extra_brands,
+                config,
+            }
+        }
         "category" if tail.len() == 1 => {
             ExecAction::Category(tail[0].to_str().ok_or(USAGE)?.to_owned())
         }
@@ -526,10 +568,19 @@ fn run_bridge_exec(args: &[OsString]) -> Result<(), Error> {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
+    if let ExecAction::AutoLabels {
+        photos,
+        extra_brands,
+        config,
+    } = action
+    {
+        return run_auto_labels(&client, timeout, &photos, &extra_brands, &config);
+    }
     let outcome = match action {
         ExecAction::AutoCategory { .. }
         | ExecAction::AutoMaterials { .. }
-        | ExecAction::AutoAttributes { .. } => unreachable!(),
+        | ExecAction::AutoAttributes { .. }
+        | ExecAction::AutoLabels { .. } => unreachable!(),
         ExecAction::Command(cmd) => client.exec(&cmd, timeout)?,
         ExecAction::Photo(path) => client.attach_photo_file(&path, timeout)?,
         ExecAction::Category(label) => {
@@ -566,6 +617,71 @@ fn run_bridge_exec(args: &[OsString]) -> Result<(), Error> {
     } else {
         Err(format!("Browser-Aktion fehlgeschlagen: {}", outcome.detail).into())
     }
+}
+
+fn collect_live_labels(
+    bridge: &mut LiveAttributeBridge<'_>,
+    trigger: &str,
+    extract: fn(&DomSnapshot) -> Vec<vinted_draft::attributes::DomOption>,
+) -> Result<Vec<String>, Error> {
+    let _ = bridge.click_id(trigger)?;
+    let open = bridge.inspect("auto-labels-read")?;
+    let labels = extract(&open).into_iter().map(|o| o.label).collect();
+    if !open.overlays.is_empty() {
+        let _ = bridge.press_key("Escape")?;
+        let _ = bridge.inspect("auto-labels-close")?;
+    }
+    Ok(labels)
+}
+
+fn run_auto_labels(
+    client: &BridgeClient,
+    timeout: Duration,
+    photos: &[PathBuf],
+    extra_brands: &[String],
+    config: &LabelDetectConfig,
+) -> Result<(), Error> {
+    let jev_client = build_jev_client()?;
+    let mut bridge = LiveAttributeBridge::new(client, timeout);
+
+    let size_options = collect_live_labels(&mut bridge, SIZE_TRIGGER_TESTID, extract_size_options)?;
+    let mut brand_candidates =
+        collect_live_labels(&mut bridge, BRAND_TRIGGER_TESTID, extract_brand_options)?;
+    for extra in extra_brands {
+        if !brand_candidates
+            .iter()
+            .any(|b| b.eq_ignore_ascii_case(extra))
+        {
+            brand_candidates.push(extra.clone());
+        }
+    }
+
+    let detection = analyze_brand_and_size(
+        &jev_client,
+        photos,
+        &brand_candidates,
+        &size_options,
+        config,
+    )?;
+    let req = AttributeRequest {
+        brand: detection.brand.as_ref().map(|b| b.label.clone()),
+        size: detection.size.as_ref().map(|s| s.label.clone()),
+        condition: None,
+    };
+    let applied = if req.brand.is_some() || req.size.is_some() {
+        Some(apply_attributes_to_bridge(&mut bridge, None, &req)?)
+    } else {
+        None
+    };
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "detection": detection,
+            "applied": applied,
+        }))?
+    );
+    Ok(())
 }
 
 struct MaterialsArgs {

@@ -7,6 +7,9 @@ use std::{
     time::Duration,
 };
 use vinted_draft::analysis::Analysis;
+use vinted_draft::attributes::{
+    AttributeRequest, JevColorChooser, LiveAttributeBridge, apply_attributes_to_bridge,
+};
 use vinted_draft::bridge::{
     BridgeClient, BridgeConfig, BridgeServer, BrowserCommand, DEFAULT_BRIDGE_ADDR, DomSnapshot,
 };
@@ -26,7 +29,7 @@ use vinted_draft::measure::{MeasureInput, measure_overview};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category FOTO [--root Herren] | auto-materials [--max-select N] [--crop-out PFAD.jpg] FOTO... | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
+const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category FOTO [--root Herren] | auto-materials [--max-select N] [--crop-out PFAD.jpg] FOTO... | auto-attributes [--photo FOTO] [--brand NAME] [--size GROESSE] [--condition ZUSTAND] | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
 const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 15;
 
 struct MeasureArgs {
@@ -341,6 +344,10 @@ enum ExecAction {
         max_selections: Option<usize>,
         crop_out: Option<PathBuf>,
     },
+    AutoAttributes {
+        photo: Option<PathBuf>,
+        request: AttributeRequest,
+    },
 }
 
 fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction), Error> {
@@ -410,6 +417,31 @@ fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction)
                 max_selections,
                 crop_out,
             }
+        }
+        "auto-attributes" => {
+            let mut photo = None;
+            let mut request = AttributeRequest::default();
+            let mut rest = tail.iter();
+            while let Some(flag) = rest.next() {
+                let val = rest.next().ok_or(USAGE)?;
+                match flag.to_str() {
+                    Some("--photo") => photo = Some(PathBuf::from(val)),
+                    Some("--brand") => request.brand = Some(val.to_str().ok_or(USAGE)?.to_owned()),
+                    Some("--size") => request.size = Some(val.to_str().ok_or(USAGE)?.to_owned()),
+                    Some("--condition") => {
+                        request.condition = Some(val.to_str().ok_or(USAGE)?.to_owned());
+                    }
+                    _ => return Err(USAGE.into()),
+                }
+            }
+            if photo.is_none()
+                && request.brand.is_none()
+                && request.size.is_none()
+                && request.condition.is_none()
+            {
+                return Err(USAGE.into());
+            }
+            ExecAction::AutoAttributes { photo, request }
         }
         "category" if tail.len() == 1 => {
             ExecAction::Category(tail[0].to_str().ok_or(USAGE)?.to_owned())
@@ -482,8 +514,22 @@ fn run_bridge_exec(args: &[OsString]) -> Result<(), Error> {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
+    if let ExecAction::AutoAttributes { photo, request } = action {
+        let mut live_bridge = LiveAttributeBridge::new(&client, timeout);
+        let report = if let Some(photo_path) = photo {
+            let jev_client = build_jev_client()?;
+            let mut chooser = JevColorChooser::new(&jev_client, &photo_path)?;
+            apply_attributes_to_bridge(&mut live_bridge, Some(&mut chooser), &request)?
+        } else {
+            apply_attributes_to_bridge(&mut live_bridge, None, &request)?
+        };
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
     let outcome = match action {
-        ExecAction::AutoCategory { .. } | ExecAction::AutoMaterials { .. } => unreachable!(),
+        ExecAction::AutoCategory { .. }
+        | ExecAction::AutoMaterials { .. }
+        | ExecAction::AutoAttributes { .. } => unreachable!(),
         ExecAction::Command(cmd) => client.exec(&cmd, timeout)?,
         ExecAction::Photo(path) => client.attach_photo_file(&path, timeout)?,
         ExecAction::Category(label) => {

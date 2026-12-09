@@ -2,6 +2,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{ImageReader, Rgb, RgbImage};
 use serde_json::{Value, json};
 use std::{
+    collections::VecDeque,
     fs,
     io::Cursor,
     path::{Path, PathBuf},
@@ -14,7 +15,10 @@ use std::{
 };
 use typesafe::{Client, RetryPolicy};
 use vinted_draft::bridge::DomSnapshot;
-use vinted_draft::materials::{MaterialOptionsConfig, analyze_materials, extract_material_options};
+use vinted_draft::materials::{
+    MaterialAnalysis, MaterialBridge, MaterialMatch, MaterialOptionsConfig, analyze_materials,
+    apply_materials_to_bridge, extract_material_options,
+};
 
 fn temp_dir(prefix: &str) -> tempfile::TempDir {
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tmp");
@@ -407,4 +411,145 @@ fn no_label_photo_found_skips_material_matching_cleanly() {
     assert!(report.source_photo.is_none());
     assert!(report.selected.is_empty());
     assert!(report.warnings.iter().any(|w| w.contains("Etikett")));
+}
+
+struct FakeMaterialBridge {
+    states: VecDeque<DomSnapshot>,
+    clicks: Vec<String>,
+    keys: Vec<String>,
+}
+
+impl FakeMaterialBridge {
+    fn new(states: Vec<DomSnapshot>) -> Self {
+        Self {
+            states: states.into(),
+            clicks: Vec::new(),
+            keys: Vec::new(),
+        }
+    }
+}
+
+impl MaterialBridge for FakeMaterialBridge {
+    fn inspect(
+        &mut self,
+        _note: &str,
+    ) -> Result<DomSnapshot, Box<dyn std::error::Error + Send + Sync>> {
+        self.states
+            .pop_front()
+            .ok_or_else(|| "Keine weiteren FakeMaterialBridge-Snapshots".into())
+    }
+
+    fn click_id(
+        &mut self,
+        target_id: &str,
+    ) -> Result<DomSnapshot, Box<dyn std::error::Error + Send + Sync>> {
+        self.clicks.push(target_id.to_owned());
+        self.states
+            .front()
+            .cloned()
+            .ok_or_else(|| "Kein Snapshot nach Klick".into())
+    }
+
+    fn press_key(
+        &mut self,
+        key: &str,
+    ) -> Result<DomSnapshot, Box<dyn std::error::Error + Send + Sync>> {
+        self.keys.push(key.to_owned());
+        self.states
+            .front()
+            .cloned()
+            .ok_or_else(|| "Kein Snapshot nach Taste".into())
+    }
+}
+
+fn mat_snap(cotton_checked: bool, elastane_checked: bool, open: bool) -> DomSnapshot {
+    let fields = if open {
+        json!([
+            {"id": "material-44", "role": "checkbox", "label": "Baumwolle", "checked": if cotton_checked { "true" } else { "false" }},
+            {"id": "material-53", "role": "checkbox", "label": "Elastan", "checked": if elastane_checked { "true" } else { "false" }}
+        ])
+    } else {
+        json!([])
+    };
+    let overlays = if open {
+        json!([{"text": "Baumwolle Elastan"}])
+    } else {
+        json!([])
+    };
+    serde_json::from_value(json!({
+        "url": "https://www.vinted.de/items/new",
+        "title": "Artikel verkaufen | Vinted",
+        "captured_at": "2026-12-09T09:42:00Z",
+        "buttons": [{"data_testid": "category-material-multi-list-input", "label": "Wähle ein Material"}],
+        "fields": fields,
+        "overlays": overlays,
+    }))
+    .unwrap()
+}
+
+fn fake_analysis(selected: Vec<(&str, &str)>) -> MaterialAnalysis {
+    MaterialAnalysis {
+        schema_version: 1,
+        provider: "jev".into(),
+        model: "jev-1.14.0".into(),
+        source_photo: Some("label.jpg".into()),
+        label_box: Some([10, 10, 100, 100]),
+        label_crop_path: None,
+        readable: Some(true),
+        readable_probability: Some(0.97),
+        selected: selected
+            .into_iter()
+            .map(|(id, label)| MaterialMatch {
+                id: id.into(),
+                label: label.into(),
+                probability: 0.95,
+            })
+            .collect(),
+        uncertain: Vec::new(),
+        warnings: Vec::new(),
+    }
+}
+
+#[test]
+fn apply_materials_opens_dropdown_skips_already_checked_verifies_clicks_and_closes() {
+    let mut bridge = FakeMaterialBridge::new(vec![
+        mat_snap(false, false, false), // initial closed
+        mat_snap(true, false, true),   // opened: Baumwolle already checked, Elastan unchecked
+        mat_snap(true, true, true),    // after clicking material-53
+        mat_snap(true, true, false),   // after Escape close
+    ]);
+
+    let report = apply_materials_to_bridge(&mut bridge, |opts| {
+        assert_eq!(opts.len(), 2);
+        Ok(fake_analysis(vec![
+            ("material-44", "Baumwolle"),
+            ("material-53", "Elastan"),
+        ]))
+    })
+    .unwrap();
+
+    assert_eq!(
+        bridge.clicks,
+        vec!["category-material-multi-list-input", "material-53"]
+    );
+    assert_eq!(bridge.keys, vec!["Escape"]);
+    assert_eq!(report.already_checked_ids, vec!["material-44"]);
+    assert_eq!(report.clicked_ids, vec!["material-53"]);
+    assert_eq!(report.verified_labels, vec!["Baumwolle", "Elastan"]);
+}
+
+#[test]
+fn apply_materials_fails_when_checkbox_remains_unchecked_after_click() {
+    let mut bridge = FakeMaterialBridge::new(vec![
+        mat_snap(false, false, true), // already open
+        mat_snap(false, false, true), // still unchecked after click -> must fail!
+    ]);
+
+    let err = apply_materials_to_bridge(&mut bridge, |_| {
+        Ok(fake_analysis(vec![("material-44", "Baumwolle")]))
+    })
+    .unwrap_err();
+
+    assert!(err.to_string().contains("Baumwolle"));
+    assert_eq!(bridge.clicks, vec!["material-44"]);
 }

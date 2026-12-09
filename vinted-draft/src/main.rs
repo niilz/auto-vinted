@@ -18,12 +18,15 @@ use vinted_draft::config::{Config, Env};
 use vinted_draft::gui_fill::{DraftPlan, JevScreenProber, MacOsDriver, execute_fill_plan};
 use vinted_draft::gui_probe::{DEFAULT_TARGETS, capture_macos_screen, probe_screen};
 use vinted_draft::images::crop_from_analysis;
-use vinted_draft::materials::{MaterialOptionsConfig, analyze_materials, extract_material_options};
+use vinted_draft::materials::{
+    LiveMaterialBridge, MaterialOptionsConfig, analyze_materials, apply_materials_to_bridge,
+    extract_material_options,
+};
 use vinted_draft::measure::{MeasureInput, measure_overview};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category FOTO [--root Herren] | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
+const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category FOTO [--root Herren] | auto-materials [--max-select N] [--crop-out PFAD.jpg] FOTO... | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
 const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 15;
 
 struct MeasureArgs {
@@ -329,7 +332,15 @@ enum ExecAction {
     Command(BrowserCommand),
     Photo(PathBuf),
     Category(String),
-    AutoCategory { photo: PathBuf, root: String },
+    AutoCategory {
+        photo: PathBuf,
+        root: String,
+    },
+    AutoMaterials {
+        photos: Vec<PathBuf>,
+        max_selections: Option<usize>,
+        crop_out: Option<PathBuf>,
+    },
 }
 
 fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction), Error> {
@@ -374,6 +385,31 @@ fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction)
                 DEFAULT_ROOT_CATEGORY.to_owned()
             };
             ExecAction::AutoCategory { photo, root }
+        }
+        "auto-materials" => {
+            let mut max_selections = None;
+            let mut crop_out = None;
+            let mut photos = Vec::new();
+            let mut rest = tail.iter();
+            while let Some(arg) = rest.next() {
+                match arg.to_str() {
+                    Some("--max-select") => {
+                        let raw = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?;
+                        max_selections = Some(raw.parse()?);
+                    }
+                    Some("--crop-out") => crop_out = Some(PathBuf::from(rest.next().ok_or(USAGE)?)),
+                    Some(flag) if flag.starts_with("--") => return Err(USAGE.into()),
+                    _ => photos.push(PathBuf::from(arg)),
+                }
+            }
+            if photos.is_empty() {
+                return Err(USAGE.into());
+            }
+            ExecAction::AutoMaterials {
+                photos,
+                max_selections,
+                crop_out,
+            }
         }
         "category" if tail.len() == 1 => {
             ExecAction::Category(tail[0].to_str().ok_or(USAGE)?.to_owned())
@@ -428,8 +464,26 @@ fn run_bridge_exec(args: &[OsString]) -> Result<(), Error> {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
+    if let ExecAction::AutoMaterials {
+        photos,
+        max_selections,
+        crop_out,
+    } = action
+    {
+        let jev_client = build_jev_client()?;
+        let mut live_bridge = LiveMaterialBridge::new(&client, timeout);
+        let config = MaterialOptionsConfig {
+            max_selections,
+            crop_out,
+        };
+        let report = apply_materials_to_bridge(&mut live_bridge, |options| {
+            analyze_materials(&jev_client, &photos, options, &config)
+        })?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
     let outcome = match action {
-        ExecAction::AutoCategory { .. } => unreachable!(),
+        ExecAction::AutoCategory { .. } | ExecAction::AutoMaterials { .. } => unreachable!(),
         ExecAction::Command(cmd) => client.exec(&cmd, timeout)?,
         ExecAction::Photo(path) => client.attach_photo_file(&path, timeout)?,
         ExecAction::Category(label) => {

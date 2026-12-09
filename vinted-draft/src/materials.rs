@@ -521,6 +521,17 @@ where
     let mut already_checked_ids = Vec::new();
     let mut verified_labels = Vec::new();
 
+    if !analysis.selected.is_empty() {
+        // Radix popovers can auto-close on focus loss while Jev runs; re-open if needed.
+        current = bridge.inspect("auto-materials-before-clicks")?;
+        ensure_no_vinted_error(&current)?;
+        if extract_material_options(&current).is_empty() {
+            let _ = bridge.click_id(MATERIAL_TRIGGER_TESTID)?;
+            current = bridge.inspect("auto-materials-reopened")?;
+            ensure_no_vinted_error(&current)?;
+        }
+    }
+
     for mat in &analysis.selected {
         let live_now = extract_material_options(&current);
         let Some(opt) = live_now.iter().find(|o| o.id == mat.id) else {

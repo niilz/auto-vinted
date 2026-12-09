@@ -434,6 +434,15 @@ fn apply_colors(
     let picks = chooser.choose_colors(&options)?;
     if picks.is_empty() {
         warnings.push("Farberkennung unsicher; Farben bleiben offen.".into());
+    } else {
+        // Radix popovers can auto-close on focus loss while Jev runs; re-open if needed.
+        current = bridge.inspect("attr-color-before-clicks")?;
+        ensure_no_vinted_error(&current)?;
+        if extract_color_options(&current).is_empty() {
+            let _ = bridge.click_id(COLOR_TRIGGER_TESTID)?;
+            current = bridge.inspect("attr-color-reopened")?;
+            ensure_no_vinted_error(&current)?;
+        }
     }
 
     let mut applied = Vec::new();

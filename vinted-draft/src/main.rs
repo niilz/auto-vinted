@@ -10,6 +10,10 @@ use vinted_draft::analysis::Analysis;
 use vinted_draft::bridge::{
     BridgeClient, BridgeConfig, BridgeServer, BrowserCommand, DEFAULT_BRIDGE_ADDR, DomSnapshot,
 };
+use vinted_draft::category_tree::{
+    CategoryTreeConfig, DEFAULT_ROOT_CATEGORY, JevCategoryChooser, LiveCategoryBridge,
+    select_category_tree,
+};
 use vinted_draft::config::{Config, Env};
 use vinted_draft::gui_fill::{DraftPlan, JevScreenProber, MacOsDriver, execute_fill_plan};
 use vinted_draft::gui_probe::{DEFAULT_TARGETS, capture_macos_screen, probe_screen};
@@ -19,7 +23,7 @@ use vinted_draft::measure::{MeasureInput, measure_overview};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
+const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category FOTO [--root Herren] | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
 const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 15;
 
 struct MeasureArgs {
@@ -325,6 +329,7 @@ enum ExecAction {
     Command(BrowserCommand),
     Photo(PathBuf),
     Category(String),
+    AutoCategory { photo: PathBuf, root: String },
 }
 
 fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction), Error> {
@@ -358,6 +363,18 @@ fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction)
     let sub = args.get(idx).and_then(|s| s.to_str()).ok_or(USAGE)?;
     let tail = &args[idx + 1..];
     let action = match sub {
+        "auto-category" if tail.len() == 1 || tail.len() == 3 => {
+            let photo = PathBuf::from(&tail[0]);
+            let root = if tail.len() == 3 {
+                if tail[1].to_str() != Some("--root") {
+                    return Err(USAGE.into());
+                }
+                tail[2].to_str().ok_or(USAGE)?.to_owned()
+            } else {
+                DEFAULT_ROOT_CATEGORY.to_owned()
+            };
+            ExecAction::AutoCategory { photo, root }
+        }
         "category" if tail.len() == 1 => {
             ExecAction::Category(tail[0].to_str().ok_or(USAGE)?.to_owned())
         }
@@ -396,7 +413,23 @@ fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction)
 fn run_bridge_exec(args: &[OsString]) -> Result<(), Error> {
     let (url, timeout, action) = parse_bridge_exec(args)?;
     let client = BridgeClient::new(url);
+    if let ExecAction::AutoCategory { photo, root } = action {
+        let jev_client = build_jev_client()?;
+        let mut live_bridge = LiveCategoryBridge::new(&client, timeout);
+        let mut chooser = JevCategoryChooser::new(&jev_client, &photo)?;
+        let report = select_category_tree(
+            &mut live_bridge,
+            &mut chooser,
+            &CategoryTreeConfig {
+                root_category: root,
+                ..CategoryTreeConfig::default()
+            },
+        )?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
     let outcome = match action {
+        ExecAction::AutoCategory { .. } => unreachable!(),
         ExecAction::Command(cmd) => client.exec(&cmd, timeout)?,
         ExecAction::Photo(path) => client.attach_photo_file(&path, timeout)?,
         ExecAction::Category(label) => {

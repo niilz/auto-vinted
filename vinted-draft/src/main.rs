@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     env,
     ffi::OsString,
     fs,
@@ -27,11 +28,17 @@ use vinted_draft::materials::{
     LiveMaterialBridge, MaterialOptionsConfig, analyze_materials, apply_materials_to_bridge,
     extract_material_options,
 };
-use vinted_draft::measure::{MeasureInput, measure_overview};
+use vinted_draft::measure::{
+    MeasureInput, MeasurementReport,
+    bridge::{
+        apply_measurements_to_bridge, extract_measurement_fields, values_from_measure_report,
+    },
+    measure_overview,
+};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category FOTO [--root Herren] | auto-materials [--max-select N] [--crop-out PFAD.jpg] FOTO... | auto-attributes [--photo FOTO] [--brand NAME] [--size GROESSE] [--condition ZUSTAND] | auto-labels [--brand-candidates A,B] [--brand-crop-out PFAD.jpg] [--size-crop-out PFAD.jpg] FOTO... | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
+const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category FOTO [--root Herren] | auto-materials [--max-select N] [--crop-out PFAD.jpg] FOTO... | auto-attributes [--photo FOTO] [--brand NAME] [--size GROESSE] [--condition ZUSTAND] | auto-labels [--brand-candidates A,B] [--brand-crop-out PFAD.jpg] [--size-crop-out PFAD.jpg] FOTO... | auto-measurements [--inspect-only | [--report PFAD.json] [--set NAME=CM ...]] | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
 const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 15;
 
 struct MeasureArgs {
@@ -355,6 +362,11 @@ enum ExecAction {
         extra_brands: Vec<String>,
         config: LabelDetectConfig,
     },
+    AutoMeasurements {
+        inspect_only: bool,
+        report_path: Option<PathBuf>,
+        overrides: BTreeMap<String, f64>,
+    },
 }
 
 fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction), Error> {
@@ -485,6 +497,34 @@ fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction)
                 config,
             }
         }
+        "auto-measurements" => {
+            let mut inspect_only = false;
+            let mut report_path = None;
+            let mut overrides = BTreeMap::new();
+            let mut rest = tail.iter();
+            while let Some(flag) = rest.next() {
+                match flag.to_str() {
+                    Some("--inspect-only") => inspect_only = true,
+                    Some("--report") => {
+                        report_path = Some(PathBuf::from(rest.next().ok_or(USAGE)?))
+                    }
+                    Some("--set") => {
+                        let raw = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?;
+                        let (k, v) = raw.split_once('=').ok_or(USAGE)?;
+                        overrides.insert(k.trim().to_owned(), v.trim().parse::<f64>()?);
+                    }
+                    _ => return Err(USAGE.into()),
+                }
+            }
+            if !inspect_only && report_path.is_none() && overrides.is_empty() {
+                return Err(USAGE.into());
+            }
+            ExecAction::AutoMeasurements {
+                inspect_only,
+                report_path,
+                overrides,
+            }
+        }
         "category" if tail.len() == 1 => {
             ExecAction::Category(tail[0].to_str().ok_or(USAGE)?.to_owned())
         }
@@ -576,11 +616,26 @@ fn run_bridge_exec(args: &[OsString]) -> Result<(), Error> {
     {
         return run_auto_labels(&client, timeout, &photos, &extra_brands, &config);
     }
+    if let ExecAction::AutoMeasurements {
+        inspect_only,
+        report_path,
+        overrides,
+    } = action
+    {
+        return run_auto_measurements(
+            &client,
+            timeout,
+            inspect_only,
+            report_path.as_deref(),
+            &overrides,
+        );
+    }
     let outcome = match action {
         ExecAction::AutoCategory { .. }
         | ExecAction::AutoMaterials { .. }
         | ExecAction::AutoAttributes { .. }
-        | ExecAction::AutoLabels { .. } => unreachable!(),
+        | ExecAction::AutoLabels { .. }
+        | ExecAction::AutoMeasurements { .. } => unreachable!(),
         ExecAction::Command(cmd) => client.exec(&cmd, timeout)?,
         ExecAction::Photo(path) => client.attach_photo_file(&path, timeout)?,
         ExecAction::Category(label) => {
@@ -681,6 +736,34 @@ fn run_auto_labels(
             "applied": applied,
         }))?
     );
+    Ok(())
+}
+
+fn run_auto_measurements(
+    client: &BridgeClient,
+    timeout: Duration,
+    inspect_only: bool,
+    report_path: Option<&Path>,
+    overrides: &BTreeMap<String, f64>,
+) -> Result<(), Error> {
+    let mut bridge = LiveAttributeBridge::new(client, timeout);
+    if inspect_only {
+        let dom = bridge.inspect("auto-measurements-inspect")?;
+        let fields = extract_measurement_fields(&dom);
+        println!("{}", serde_json::to_string_pretty(&fields)?);
+        return Ok(());
+    }
+    let mut values = if let Some(path) = report_path {
+        let report: MeasurementReport = serde_json::from_str(&fs::read_to_string(path)?)?;
+        values_from_measure_report(&report)
+    } else {
+        BTreeMap::new()
+    };
+    for (k, &v) in overrides {
+        values.insert(k.clone(), v);
+    }
+    let applied = apply_measurements_to_bridge(&mut bridge, &values)?;
+    println!("{}", serde_json::to_string_pretty(&applied)?);
     Ok(())
 }
 

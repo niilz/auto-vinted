@@ -8,17 +8,18 @@ use std::{
 };
 use vinted_draft::analysis::Analysis;
 use vinted_draft::bridge::{
-    BridgeClient, BridgeConfig, BridgeServer, BrowserCommand, DEFAULT_BRIDGE_ADDR,
+    BridgeClient, BridgeConfig, BridgeServer, BrowserCommand, DEFAULT_BRIDGE_ADDR, DomSnapshot,
 };
 use vinted_draft::config::{Config, Env};
 use vinted_draft::gui_fill::{DraftPlan, JevScreenProber, MacOsDriver, execute_fill_plan};
 use vinted_draft::gui_probe::{DEFAULT_TARGETS, capture_macos_screen, probe_screen};
 use vinted_draft::images::crop_from_analysis;
+use vinted_draft::materials::{MaterialOptionsConfig, analyze_materials, extract_material_options};
 use vinted_draft::measure::{MeasureInput, measure_overview};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
+const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
 const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 15;
 
 struct MeasureArgs {
@@ -434,6 +435,75 @@ fn run_bridge_exec(args: &[OsString]) -> Result<(), Error> {
     }
 }
 
+struct MaterialsArgs {
+    dom_path: PathBuf,
+    max_selections: Option<usize>,
+    crop_out: Option<PathBuf>,
+    photos: Vec<PathBuf>,
+}
+
+fn parse_materials_args(args: &[OsString]) -> Result<MaterialsArgs, Error> {
+    let mut dom_path = None;
+    let mut max_selections = None;
+    let mut crop_out = None;
+    let mut photos = Vec::new();
+
+    let mut rest = args[1..].iter();
+    while let Some(arg) = rest.next() {
+        match arg.to_str() {
+            Some("--dom") => dom_path = Some(PathBuf::from(rest.next().ok_or(USAGE)?)),
+            Some("--max-select") => {
+                let raw = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?;
+                max_selections = Some(raw.parse()?);
+            }
+            Some("--crop-out") => crop_out = Some(PathBuf::from(rest.next().ok_or(USAGE)?)),
+            Some(flag) if flag.starts_with("--") => return Err(USAGE.into()),
+            _ => photos.push(PathBuf::from(arg)),
+        }
+    }
+
+    if photos.is_empty() {
+        return Err(USAGE.into());
+    }
+    Ok(MaterialsArgs {
+        dom_path: dom_path.ok_or(USAGE)?,
+        max_selections,
+        crop_out,
+        photos,
+    })
+}
+
+fn load_dom_snapshot(path: &Path) -> Result<DomSnapshot, Error> {
+    let raw: serde_json::Value = serde_json::from_str(&fs::read_to_string(path)?)?;
+    // Accept both raw DomSnapshot files and `bridge-exec` CommandOutcome JSON (`.snapshot`).
+    let snap_val = raw.get("snapshot").cloned().unwrap_or(raw);
+    Ok(serde_json::from_value(snap_val)?)
+}
+
+fn run_materials(args: &[OsString]) -> Result<(), Error> {
+    let parsed = parse_materials_args(args)?;
+    let dom = load_dom_snapshot(&parsed.dom_path)?;
+    let options = extract_material_options(&dom);
+    let client = build_jev_client()?;
+    eprintln!(
+        "materials provider=jev model={} photos={} options={}",
+        vinted_draft::analysis::MODEL,
+        parsed.photos.len(),
+        options.len()
+    );
+    let report = analyze_materials(
+        &client,
+        &parsed.photos,
+        &options,
+        &MaterialOptionsConfig {
+            max_selections: parsed.max_selections,
+            crop_out: parsed.crop_out,
+        },
+    )?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.first().and_then(|s| s.to_str()) {
@@ -455,6 +525,13 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("Messung fehlgeschlagen: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("materials") => match run_materials(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("Material-Analyse fehlgeschlagen: {err}");
                 ExitCode::FAILURE
             }
         },

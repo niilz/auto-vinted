@@ -515,6 +515,7 @@ fn apply_materials_opens_dropdown_skips_already_checked_verifies_clicks_and_clos
     let mut bridge = FakeMaterialBridge::new(vec![
         mat_snap(false, false, false), // initial closed
         mat_snap(true, false, true),   // opened: Baumwolle already checked, Elastan unchecked
+        mat_snap(true, false, true),   // post-Jev re-inspect: still open
         mat_snap(true, true, true),    // after clicking material-53
         mat_snap(true, true, false),   // after Escape close
     ]);
@@ -539,9 +540,32 @@ fn apply_materials_opens_dropdown_skips_already_checked_verifies_clicks_and_clos
 }
 
 #[test]
+fn apply_materials_reopens_dropdown_if_radix_closed_during_jev_call() {
+    let mut bridge = FakeMaterialBridge::new(vec![
+        mat_snap(false, false, true),  // initial open
+        mat_snap(false, false, false), // Radix closed menu while Jev ran
+        mat_snap(false, false, true),  // re-opened before clicking
+        mat_snap(true, false, true),   // after clicking material-44
+        mat_snap(true, false, false),  // after Escape close
+    ]);
+
+    let report = apply_materials_to_bridge(&mut bridge, |_| {
+        Ok(fake_analysis(vec![("material-44", "Baumwolle")]))
+    })
+    .unwrap();
+
+    assert_eq!(
+        bridge.clicks,
+        vec!["category-material-multi-list-input", "material-44"]
+    );
+    assert_eq!(report.verified_labels, vec!["Baumwolle"]);
+}
+
+#[test]
 fn apply_materials_fails_when_checkbox_remains_unchecked_after_click() {
     let mut bridge = FakeMaterialBridge::new(vec![
         mat_snap(false, false, true), // already open
+        mat_snap(false, false, true), // post-Jev re-inspect: still open
         mat_snap(false, false, true), // still unchecked after click -> must fail!
     ]);
 

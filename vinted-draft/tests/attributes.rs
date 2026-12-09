@@ -200,6 +200,7 @@ fn applies_brand_size_condition_and_colors_with_verification_and_leaves_omitted_
         brand_open,
         brand_filtered,
         brand_done,
+        color_open.clone(),
         color_open,
         color_checked,
         color_closed,

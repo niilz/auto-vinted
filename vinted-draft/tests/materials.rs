@@ -203,11 +203,11 @@ fn detects_label_photo_crops_locally_and_selects_multiple_materials_in_batches()
                         }
                         assert_eq!(qval["type"], "noul");
                         let prompt = qval.to_string();
-                        let prob = if prompt.contains("Baumwolle") {
+                        let prob = if prompt.contains(r#"list \"Baumwolle\""#) {
                             0.95
-                        } else if prompt.contains("Elastan") {
+                        } else if prompt.contains(r#"list \"Elastan\""#) {
                             0.88
-                        } else if prompt.contains("Polyester") {
+                        } else if prompt.contains(r#"list \"Polyester\""#) {
                             0.50
                         } else {
                             0.04
@@ -238,6 +238,7 @@ fn detects_label_photo_crops_locally_and_selects_multiple_materials_in_batches()
         Some(label_photo.to_string_lossy().as_ref())
     );
     assert_eq!(report.readable, Some(true));
+    assert_eq!(report.readable_probability, Some(0.96));
     assert!(crop_out.exists(), "expected local label crop to be saved");
     let selected_labels: Vec<_> = report.selected.iter().map(|m| m.label.as_str()).collect();
     assert_eq!(selected_labels, vec!["Baumwolle", "Elastan"]);
@@ -295,6 +296,7 @@ fn unreadable_label_aborts_immediately_without_extra_batches_or_guessing() {
 
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert_eq!(report.readable, Some(false));
+    assert_eq!(report.readable_probability, Some(0.20));
     assert!(report.selected.is_empty());
     assert!(report.warnings.iter().any(|w| w.contains("lesbar")));
 }
@@ -332,9 +334,9 @@ fn exceeding_dom_selection_limit_emits_warning_without_arbitrary_truncation() {
                         0.95
                     } else {
                         let prompt = qval.to_string();
-                        if prompt.contains("Acryl")
-                            || prompt.contains("Baumwolle")
-                            || prompt.contains("Canvas")
+                        if prompt.contains(r#"list \"Acryl\""#)
+                            || prompt.contains(r#"list \"Baumwolle\""#)
+                            || prompt.contains(r#"list \"Canvas\""#)
                         {
                             0.91
                         } else {

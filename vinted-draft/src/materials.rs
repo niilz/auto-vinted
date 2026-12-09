@@ -21,7 +21,7 @@ const SCHEMA_VERSION: u8 = 1;
 const CONFIRMED_THRESHOLD: f64 = 0.7;
 const ABSENT_THRESHOLD: f64 = 0.3;
 const MAX_MATERIALS_PER_REQUEST: usize = 20;
-const LABEL_CROP_PADDING_RATIO: f64 = 0.05;
+const LABEL_CROP_PADDING_RATIO: f64 = 0.12;
 const MIN_CROP_EDGE_PX: u32 = 280;
 const MAX_CROP_EDGE_PX: u32 = 1568;
 const CROP_JPEG_QUALITY: u8 = 90;
@@ -59,6 +59,7 @@ pub struct MaterialAnalysis {
     pub label_box: Option<[u32; 4]>,
     pub label_crop_path: Option<String>,
     pub readable: Option<bool>,
+    pub readable_probability: Option<f64>,
     pub selected: Vec<MaterialMatch>,
     pub uncertain: Vec<MaterialMatch>,
     pub warnings: Vec<String>,
@@ -149,7 +150,7 @@ pub fn analyze_materials(
         None
     };
 
-    let (readable, mut selected, uncertain) =
+    let (readable, readable_probability, mut selected, uncertain) =
         evaluate_material_batches(client, &cropped_jpeg, options, &mut warnings)?;
 
     if !readable {
@@ -176,6 +177,7 @@ pub fn analyze_materials(
         label_box: Some(best_label.box_px),
         label_crop_path: crop_path,
         readable: Some(readable),
+        readable_probability: Some(readable_probability),
         selected,
         uncertain,
         warnings,
@@ -191,6 +193,7 @@ fn empty_analysis(warnings: Vec<String>) -> MaterialAnalysis {
         label_box: None,
         label_crop_path: None,
         readable: None,
+        readable_probability: None,
         selected: Vec::new(),
         uncertain: Vec::new(),
         warnings,
@@ -210,13 +213,13 @@ fn scan_photos_for_label(
             .with(
                 "label_present",
                 Noul::new(
-                    "Zeigt `photo` ein Material- oder Faserzusammensetzungs-Etikett eines Kleidungsstücks (mit Materialangaben, nicht nur ein Markenlogo oder reine Waschsymbole)?",
+                    "Does `photo` show a garment material or fiber-composition label (listing fabric materials, not just a brand logo or wash icons)?",
                 ),
             )
             .with(
                 "label_box",
                 BoxQuestion::new(
-                    "Rahme das Material- bzw. Faserzusammensetzungs-Etikett in `photo` vollständig ein.",
+                    "Locate the garment material/fiber-composition label in `photo`.",
                 ),
             );
         let response = client
@@ -328,10 +331,11 @@ fn evaluate_material_batches(
     cropped_jpeg: &[u8],
     options: &[MaterialOption],
     warnings: &mut Vec<String>,
-) -> Result<(bool, Vec<MaterialMatch>, Vec<MaterialMatch>), Error> {
+) -> Result<(bool, f64, Vec<MaterialMatch>, Vec<MaterialMatch>), Error> {
     let mut selected = Vec::new();
     let mut uncertain = Vec::new();
     let mut readable = false;
+    let mut readable_prob = 0.0;
 
     for (batch_idx, chunk) in options.chunks(MAX_MATERIALS_PER_REQUEST).enumerate() {
         let image = Image::from_bytes(cropped_jpeg)?;
@@ -339,16 +343,14 @@ fn evaluate_material_batches(
         if batch_idx == 0 {
             questions = questions.with(
                 "label_readable",
-                Noul::new(
-                    "Ist der Text zur Faserzusammensetzung auf dem Etikett in `photo` klar und zuverlässig lesbar?",
-                ),
+                Noul::new("Is the fiber-composition text on the garment label in `photo` legible?"),
             );
         }
         for (i, opt) in chunk.iter().enumerate() {
             questions = questions.with(
                 format!("mat_{i}"),
                 Noul::new(format!(
-                    "Nennt die Faserzusammensetzung auf dem Etikett in `photo` das Material \"{}\"?",
+                    "Does the fiber composition on the garment label in `photo` list \"{}\" as a distinct fiber (matching its German or equivalent foreign name, but excluding different compound materials such as Baumwolle = cotton rather than Wolle/wool, or Kunstleder rather than Leder)?",
                     opt.label
                 )),
             );
@@ -363,14 +365,14 @@ fn evaluate_material_batches(
             .map_err(|err| format!("Jev-Material-Anfrage fehlgeschlagen: {err}"))?;
 
         if batch_idx == 0 {
-            let read_prob = response
+            readable_prob = response
                 .noul("label_readable")
                 .ok_or("Antwort ohne label_readable")?
                 .noul;
-            readable = read_prob >= CONFIRMED_THRESHOLD;
+            readable = readable_prob >= CONFIRMED_THRESHOLD;
             if !readable {
                 // Stop immediately without sending further material batches.
-                return Ok((false, Vec::new(), Vec::new()));
+                return Ok((false, readable_prob, Vec::new(), Vec::new()));
             }
         }
 
@@ -397,5 +399,5 @@ fn evaluate_material_batches(
         }
     }
 
-    Ok((readable, selected, uncertain))
+    Ok((readable, readable_prob, selected, uncertain))
 }

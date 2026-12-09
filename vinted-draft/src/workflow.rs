@@ -15,7 +15,10 @@ use crate::materials::{
     MaterialAnalysis, MaterialApplyReport, MaterialBridge, MaterialOption,
     apply_materials_to_bridge,
 };
-use crate::measure::bridge::{MeasurementApplyReport, apply_measurements_to_bridge};
+use crate::measure::bridge::{
+    MeasurementApplyReport, apply_measurements_to_bridge, extract_measurement_fields,
+};
+use crate::measure::provider::MeasurementProvider;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -306,6 +309,7 @@ pub fn run_draft_workflow<F>(
     category_chooser: Option<&mut dyn CategoryChooser>,
     color_chooser: Option<&mut dyn ColorChooser>,
     mut material_resolver: Option<F>,
+    measurement_provider: Option<&mut dyn MeasurementProvider>,
     request: &DraftWorkflowRequest,
 ) -> Result<DraftWorkflowReport, Error>
 where
@@ -378,9 +382,25 @@ where
         None
     };
 
-    let measurements = if !request.measurements.is_empty() {
+    // Discover which measurement inputs Vinted actually unlocked for the chosen
+    // category, then invoke `measurement_provider` ONLY for those required fields.
+    let mut resolved_measurements = request.measurements.clone();
+    if let Some(provider) = measurement_provider {
+        let dom_now = bridge.inspect("workflow-discover-measurements")?;
+        ensure_no_vinted_error(&dom_now)?;
+        let required = extract_measurement_fields(&dom_now);
+        if !required.is_empty() {
+            let provided = provider.measure_required(&required)?;
+            warnings.extend(provided.warnings);
+            for (k, v) in provided.values_cm {
+                resolved_measurements.entry(k).or_insert(v);
+            }
+        }
+    }
+
+    let measurements = if !resolved_measurements.is_empty() {
         let mut adapter = BridgeAdapter(bridge);
-        let meas = apply_measurements_to_bridge(&mut adapter, &request.measurements)?;
+        let meas = apply_measurements_to_bridge(&mut adapter, &resolved_measurements)?;
         warnings.extend(meas.warnings.clone());
         Some(meas)
     } else {

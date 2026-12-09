@@ -9,6 +9,7 @@
 
 pub mod bridge;
 pub mod overlay;
+pub mod provider;
 
 pub use overlay::render_overlay;
 

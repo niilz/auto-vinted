@@ -34,6 +34,7 @@ use vinted_draft::measure::{
         apply_measurements_to_bridge, extract_measurement_fields, values_from_measure_report,
     },
     measure_overview,
+    provider::{JevMeasurementProvider, MeasurementProvider},
 };
 use vinted_draft::workflow::{
     DraftWorkflowRequest, LiveWorkflowBridge, run_draft_workflow, save_draft_on_bridge,
@@ -870,6 +871,8 @@ struct CreateArgs {
     url: String,
     timeout: Duration,
     overview_photo: Option<PathBuf>,
+    px_per_cm: Option<f64>,
+    measure_overlay: Option<PathBuf>,
     request: DraftWorkflowRequest,
 }
 
@@ -877,6 +880,8 @@ fn parse_create_args(args: &[OsString]) -> Result<CreateArgs, Error> {
     let mut url = format!("http://{DEFAULT_BRIDGE_ADDR}");
     let mut timeout_secs = DEFAULT_EXEC_TIMEOUT_SECS;
     let mut overview_photo = None;
+    let mut px_per_cm = None;
+    let mut measure_overlay = None;
     let mut request = DraftWorkflowRequest {
         root_category: DEFAULT_ROOT_CATEGORY.to_owned(),
         ..DraftWorkflowRequest::default()
@@ -894,6 +899,12 @@ fn parse_create_args(args: &[OsString]) -> Result<CreateArgs, Error> {
                 .photos
                 .push(PathBuf::from(rest.next().ok_or(USAGE)?)),
             Some("--overview") => overview_photo = Some(PathBuf::from(rest.next().ok_or(USAGE)?)),
+            Some("--px-per-cm") => {
+                px_per_cm = Some(rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.parse()?);
+            }
+            Some("--measure-overlay") => {
+                measure_overlay = Some(PathBuf::from(rest.next().ok_or(USAGE)?));
+            }
             Some("--root") => {
                 request.root_category = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.to_owned();
             }
@@ -943,6 +954,8 @@ fn parse_create_args(args: &[OsString]) -> Result<CreateArgs, Error> {
         url,
         timeout: Duration::from_secs(timeout_secs),
         overview_photo,
+        px_per_cm,
+        measure_overlay,
         request,
     })
 }
@@ -960,6 +973,18 @@ fn run_create(args: &[OsString]) -> Result<(), Error> {
         let jev_client = build_jev_client()?;
         let mut cat_chooser = JevCategoryChooser::new(&jev_client, photo)?;
         let mut color_chooser = JevColorChooser::new(&jev_client, photo)?;
+        let mut jev_measurer = match parsed.px_per_cm {
+            Some(scale) => Some(JevMeasurementProvider::new(
+                &jev_client,
+                photo,
+                scale,
+                parsed.measure_overlay,
+            )?),
+            None => None,
+        };
+        let meas_provider: Option<&mut dyn MeasurementProvider> = jev_measurer
+            .as_mut()
+            .map(|p| p as &mut dyn MeasurementProvider);
         let photos_for_mat = parsed.request.photos.clone();
         let mat_cfg = MaterialOptionsConfig::default();
         run_draft_workflow(
@@ -969,13 +994,14 @@ fn run_create(args: &[OsString]) -> Result<(), Error> {
             Some(|options: &[vinted_draft::materials::MaterialOption]| {
                 analyze_materials(&jev_client, &photos_for_mat, options, &mat_cfg)
             }),
+            meas_provider,
             &parsed.request,
         )?
     } else {
         type NoMatFn = fn(
             &[vinted_draft::materials::MaterialOption],
         ) -> Result<vinted_draft::materials::MaterialAnalysis, Error>;
-        run_draft_workflow::<NoMatFn>(&mut live_bridge, None, None, None, &parsed.request)?
+        run_draft_workflow::<NoMatFn>(&mut live_bridge, None, None, None, None, &parsed.request)?
     };
 
     println!("{}", serde_json::to_string_pretty(&report)?);

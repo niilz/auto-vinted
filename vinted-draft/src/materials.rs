@@ -3,7 +3,7 @@
 //! material checkbox with bundled Jev `Noul` questions.
 
 use crate::analysis::MODEL;
-use crate::bridge::DomSnapshot;
+use crate::bridge::{BridgeClient, BrowserCommand, DomSnapshot};
 use crate::images::{load_oriented, prepare_upload_jpeg};
 use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use serde::{Deserialize, Serialize};
@@ -12,11 +12,13 @@ use std::{
     fs::File,
     io::Write,
     path::{Path, PathBuf},
+    time::Duration,
 };
 use typesafe::{BoxQuestion, Image, Noul, Questions, blocking::Client, json};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
+pub const MATERIAL_TRIGGER_TESTID: &str = "category-material-multi-list-input";
 const SCHEMA_VERSION: u8 = 1;
 const CONFIRMED_THRESHOLD: f64 = 0.7;
 const ABSENT_THRESHOLD: f64 = 0.3;
@@ -400,4 +402,169 @@ fn evaluate_material_batches(
     }
 
     Ok((readable, readable_prob, selected, uncertain))
+}
+
+/// Minimal browser bridge interface for opening, toggling, and verifying
+/// Vinted material checkboxes.
+pub trait MaterialBridge {
+    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error>;
+    fn click_id(&mut self, target_id: &str) -> Result<DomSnapshot, Error>;
+    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error>;
+}
+
+/// Live `MaterialBridge` adapter backed by `BridgeClient`.
+pub struct LiveMaterialBridge<'a> {
+    client: &'a BridgeClient,
+    timeout: Duration,
+}
+
+impl<'a> LiveMaterialBridge<'a> {
+    pub fn new(client: &'a BridgeClient, timeout: Duration) -> Self {
+        Self { client, timeout }
+    }
+}
+
+impl MaterialBridge for LiveMaterialBridge<'_> {
+    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error> {
+        let outcome = self.client.exec(
+            &BrowserCommand::InspectDom {
+                note: note.to_owned(),
+            },
+            self.timeout,
+        )?;
+        if !outcome.ok {
+            return Err(outcome.detail.into());
+        }
+        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
+    }
+
+    fn click_id(&mut self, target_id: &str) -> Result<DomSnapshot, Error> {
+        let outcome = self.client.exec(
+            &BrowserCommand::Click {
+                target: target_id.to_owned(),
+                exact: true,
+            },
+            self.timeout,
+        )?;
+        if !outcome.ok {
+            return Err(outcome.detail.into());
+        }
+        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
+    }
+
+    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error> {
+        let outcome = self.client.exec(
+            &BrowserCommand::PressKey {
+                key: key.to_owned(),
+            },
+            self.timeout,
+        )?;
+        if !outcome.ok {
+            return Err(outcome.detail.into());
+        }
+        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MaterialApplyReport {
+    pub analysis: MaterialAnalysis,
+    pub clicked_ids: Vec<String>,
+    pub already_checked_ids: Vec<String>,
+    pub verified_labels: Vec<String>,
+}
+
+fn ensure_no_vinted_error(dom: &DomSnapshot) -> Result<(), &'static str> {
+    let has_reload = dom.buttons.iter().any(|b| b["label"] == "Seite neu laden");
+    let has_banner = dom.open_options.iter().any(|o| {
+        o["text"]
+            .as_str()
+            .is_some_and(|s| s.contains("Sorry, etwas ist schiefgelaufen"))
+    });
+    if has_reload || has_banner {
+        return Err(
+            "Vinted zeigt einen Fehler. Keine Materialauswahl, kein automatisches Neuladen.",
+        );
+    }
+    Ok(())
+}
+
+/// Open Vinted's material dropdown (if closed), resolve confirmed materials
+/// against the live checkbox options, click each unchecked target, verify
+/// `checked == true` in the live DOM, and close the dropdown cleanly.
+pub fn apply_materials_to_bridge<F>(
+    bridge: &mut dyn MaterialBridge,
+    mut resolve: F,
+) -> Result<MaterialApplyReport, Error>
+where
+    F: FnMut(&[MaterialOption]) -> Result<MaterialAnalysis, Error>,
+{
+    let mut current = bridge.inspect("auto-materials-start")?;
+    ensure_no_vinted_error(&current)?;
+
+    if extract_material_options(&current).is_empty() {
+        let _ = bridge.click_id(MATERIAL_TRIGGER_TESTID)?;
+        current = bridge.inspect("auto-materials-opened")?;
+        ensure_no_vinted_error(&current)?;
+    }
+
+    let options = extract_material_options(&current);
+    if options.is_empty() {
+        return Err(
+            "Keine Material-Checkboxen im Live-DOM sichtbar (ist bereits eine Kategorie gewählt?)"
+                .into(),
+        );
+    }
+
+    let analysis = resolve(&options)?;
+    let mut clicked_ids = Vec::new();
+    let mut already_checked_ids = Vec::new();
+    let mut verified_labels = Vec::new();
+
+    for mat in &analysis.selected {
+        let live_now = extract_material_options(&current);
+        let Some(opt) = live_now.iter().find(|o| o.id == mat.id) else {
+            return Err(format!(
+                "Material-Checkbox {} (\"{}\") ist im geöffneten Menü nicht mehr vorhanden",
+                mat.id, mat.label
+            )
+            .into());
+        };
+        if opt.checked {
+            already_checked_ids.push(mat.id.clone());
+            verified_labels.push(mat.label.clone());
+            continue;
+        }
+
+        let _ = bridge.click_id(&mat.id)?;
+        let after = bridge.inspect(&format!("auto-materials-after-{}", mat.id))?;
+        ensure_no_vinted_error(&after)?;
+        let verified = extract_material_options(&after)
+            .into_iter()
+            .find(|o| o.id == mat.id)
+            .is_some_and(|o| o.checked);
+        if !verified {
+            return Err(format!(
+                "Material \"{}\" ({}) blieb nach Klick deaktiviert; Abbruch ohne Wiederholung.",
+                mat.label, mat.id
+            )
+            .into());
+        }
+        clicked_ids.push(mat.id.clone());
+        verified_labels.push(mat.label.clone());
+        current = after;
+    }
+
+    if !current.overlays.is_empty() {
+        let _ = bridge.press_key("Escape")?;
+        let after_close = bridge.inspect("auto-materials-closed")?;
+        ensure_no_vinted_error(&after_close)?;
+    }
+
+    Ok(MaterialApplyReport {
+        analysis,
+        clicked_ids,
+        already_checked_ids,
+        verified_labels,
+    })
 }

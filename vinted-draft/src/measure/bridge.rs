@@ -11,6 +11,63 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
+pub const MEASUREMENT_GUIDE_LINK_TEXT: &str = "Ratgeber zum Ausmessen";
+pub const MEASUREMENT_GUIDE_CLOSE_TEXT: &str = "Fertig";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeasurementGuideImage {
+    pub src: String,
+    pub alt: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeasurementGuide {
+    pub instructions: Vec<String>,
+    pub images: Vec<MeasurementGuideImage>,
+}
+
+impl MeasurementGuide {
+    pub fn is_empty(&self) -> bool {
+        self.instructions.is_empty() && self.images.is_empty()
+    }
+}
+
+/// Extract Vinted's category-specific measurement instructions and diagram
+/// image URLs from an open "Ratgeber zum Ausmessen" modal snapshot.
+pub fn extract_measurement_guide(dom: &DomSnapshot) -> MeasurementGuide {
+    let mut seen_instr = BTreeSet::new();
+    let mut instructions = Vec::new();
+    for opt in &dom.open_options {
+        if let Some(text) = opt["text"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && seen_instr.insert(text.to_owned())
+        {
+            instructions.push(text.to_owned());
+        }
+    }
+
+    let mut seen_imgs = BTreeSet::new();
+    let mut images = Vec::new();
+    for img in &dom.modal_images {
+        if let Some(src) = img["src"].as_str().map(str::trim).filter(|s| !s.is_empty())
+            && seen_imgs.insert(src.to_owned())
+        {
+            let alt = img["alt"].as_str().unwrap_or("").trim().to_owned();
+            images.push(MeasurementGuideImage {
+                src: src.to_owned(),
+                alt,
+            });
+        }
+    }
+
+    MeasurementGuide {
+        instructions,
+        images,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MeasurementField {
     pub target_id: String,

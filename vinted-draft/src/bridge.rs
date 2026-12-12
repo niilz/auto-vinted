@@ -70,6 +70,9 @@ pub struct DomSnapshot {
     pub overlays: Vec<Value>,
     #[serde(default)]
     pub buttons: Vec<Value>,
+    /// Visible `<img>` entries inside open modals (e.g. Vinted's measurement guide).
+    #[serde(default)]
+    pub modal_images: Vec<Value>,
 }
 
 /// Remote DOM operation executed by the Violentmonkey userscript in Firefox.

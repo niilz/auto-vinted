@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vinted_draft::analysis::Analysis;
-use vinted_draft::measure::bridge::MeasurementField;
+use vinted_draft::measure::bridge::{MeasurementField, MeasurementGuide, MeasurementGuideImage};
 use vinted_draft::measure::provider::{CommandMeasurementProvider, MeasurementProvider};
 
 fn temp_dir(prefix: &str) -> tempfile::TempDir {
@@ -104,13 +104,33 @@ JSON
         Some(overlay.clone()),
     );
 
-    let provided = provider.measure_required(&required_trouser_fields).unwrap();
+    let guide = MeasurementGuide {
+        instructions: vec![
+            "Bundweite: Miss flach von Kante zu Kante am Bund.".into(),
+            "Innenbeinlänge: Miss vom Schritt bis zum Saum.".into(),
+        ],
+        images: vec![MeasurementGuideImage {
+            src: "https://static.vinted.com/assets/trousers-guide.svg".into(),
+            alt: "Hose messen".into(),
+        }],
+    };
+    let provided = provider
+        .measure_required_with_guide(&required_trouser_fields, Some(&guide))
+        .unwrap();
 
-    // Verify stdin JSON passed all 3 garment-specific fields + ruler_box + photo path.
+    // Verify stdin JSON passed all 3 garment-specific fields + ruler_box + photo path + measurement_guide.
     let req_json: Value =
         serde_json::from_str(&fs::read_to_string(&captured_stdin).unwrap()).unwrap();
     assert_eq!(req_json["photo"], json!(photo.display().to_string()));
     assert_eq!(req_json["ruler_box"], json!([100, 40, 600, 90]));
+    assert_eq!(
+        req_json["measurement_guide"]["instructions"][0],
+        json!("Bundweite: Miss flach von Kante zu Kante am Bund.")
+    );
+    assert_eq!(
+        req_json["measurement_guide"]["images"][0]["src"],
+        json!("https://static.vinted.com/assets/trousers-guide.svg")
+    );
     let req_names: Vec<&str> = req_json["required_fields"]
         .as_array()
         .unwrap()

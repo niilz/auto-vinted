@@ -201,3 +201,46 @@ test("collects structural ancestor data-testid context only for Vinted reload pr
   ]);
   assert.equal(draftEntry?.context_testids, undefined);
 });
+
+test("extracts visible modal images for measurement guides without duplicates", () => {
+  const guideImg = {
+    tagName: "IMG",
+    src: "https://static.vinted.com/assets/measurement-guide-top.svg",
+    closest: () => null,
+    getAttribute: (name) => {
+      if (name === "src")
+        return "https://static.vinted.com/assets/measurement-guide-top.svg";
+      if (name === "alt") return "Messanleitung Oberteil";
+      return null;
+    },
+    getBoundingClientRect: () => ({ width: 320, height: 240 }),
+  };
+  const hiddenImg = {
+    ...guideImg,
+    src: "https://static.vinted.com/assets/hidden.svg",
+    getAttribute: (name) =>
+      name === "src" ? "https://static.vinted.com/assets/hidden.svg" : null,
+    getBoundingClientRect: () => ({ width: 0, height: 0 }),
+  };
+  const context = {
+    window: {
+      getComputedStyle: () => ({ display: "block" }),
+      location: { href: "https://www.vinted.de/items/new" },
+    },
+    document: {
+      title: "Vinted",
+      readyState: "loading",
+      addEventListener() {},
+      querySelectorAll: (selector) =>
+        selector.includes("img") ? [guideImg, guideImg, hiddenImg] : [],
+    },
+  };
+  load(context, "globalThis.snapshot = extractDomSnapshot;");
+  const result = context.snapshot("guide-modal");
+  assert.equal(result.modal_images.length, 1);
+  assert.equal(
+    result.modal_images[0]?.src,
+    "https://static.vinted.com/assets/measurement-guide-top.svg",
+  );
+  assert.equal(result.modal_images[0]?.alt, "Messanleitung Oberteil");
+});

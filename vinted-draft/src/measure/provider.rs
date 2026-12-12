@@ -2,7 +2,9 @@
 //! reveals which `measurement-*--input` fields are actually needed.
 
 use super::{
-    MeasureInput, Measurement, bridge::MeasurementField, measure_overview, render_overlay,
+    MeasureInput, Measurement,
+    bridge::{MeasurementField, MeasurementGuide},
+    measure_overview, render_overlay,
 };
 use crate::analysis::{Analysis, MODEL};
 use crate::images::{load_oriented, prepare_upload_jpeg};
@@ -33,6 +35,16 @@ pub trait MeasurementProvider {
         &mut self,
         required_fields: &[MeasurementField],
     ) -> Result<ProvidedMeasurements, Error>;
+
+    /// Variant that also passes Vinted's live "Ratgeber zum Ausmessen" guide
+    /// (category-specific instructions + diagram image URLs) when available.
+    fn measure_required_with_guide(
+        &mut self,
+        required_fields: &[MeasurementField],
+        _guide: Option<&MeasurementGuide>,
+    ) -> Result<ProvidedMeasurements, Error> {
+        self.measure_required(required_fields)
+    }
 }
 
 /// Jev `BoxQuestion` measurement provider backed by a pre-calibrated scale
@@ -238,6 +250,14 @@ impl MeasurementProvider for CommandMeasurementProvider {
         &mut self,
         required_fields: &[MeasurementField],
     ) -> Result<ProvidedMeasurements, Error> {
+        self.measure_required_with_guide(required_fields, None)
+    }
+
+    fn measure_required_with_guide(
+        &mut self,
+        required_fields: &[MeasurementField],
+        guide: Option<&MeasurementGuide>,
+    ) -> Result<ProvidedMeasurements, Error> {
         if required_fields.is_empty() {
             return Ok(ProvidedMeasurements::default());
         }
@@ -266,6 +286,7 @@ impl MeasurementProvider for CommandMeasurementProvider {
             "image_size": analysis.image_size,
             "ruler_box": analysis.ruler_box,
             "required_fields": required_fields,
+            "measurement_guide": guide,
         });
 
         let mut child = Command::new("sh")

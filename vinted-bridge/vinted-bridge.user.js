@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Vinted Draft Local Bridge
 // @namespace    https://local.auto-vinted
-// @version      0.7.1
+// @version      0.7.2
 // @description  Autonomously executes local vinted-draft DOM commands (photos, text, category & dropdown clicks) on /items/new. Never publishes.
 // @match        https://www.vinted.de/items/new*
 // @grant        GM_xmlhttpRequest
@@ -308,6 +308,21 @@
       });
     }
 
+    const modalImages = [];
+    const seenImgs = new Set();
+    for (const img of document.querySelectorAll(
+      '[role="dialog"] img, [aria-modal="true"] img',
+    )) {
+      if (isInSiteChrome(img) || !isVisible(img)) continue;
+      const src = cleanText(img.getAttribute("src") || img.src || "");
+      if (!src || seenImgs.has(src)) continue;
+      seenImgs.add(src);
+      modalImages.push({
+        src,
+        alt: cleanText(img.getAttribute("alt") || ""),
+      });
+    }
+
     return {
       url: window.location.href,
       title: document.title,
@@ -321,6 +336,7 @@
         text: cleanText(el.textContent).slice(0, 8000),
       })),
       buttons,
+      modal_images: modalImages,
     };
   }
 

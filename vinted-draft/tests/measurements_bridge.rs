@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, VecDeque};
 use vinted_draft::attributes::AttributeBridge;
 use vinted_draft::bridge::DomSnapshot;
 use vinted_draft::measure::bridge::{
-    apply_measurements_to_bridge, extract_measurement_fields, values_from_measure_report,
+    apply_measurements_to_bridge, extract_measurement_fields, extract_measurement_guide,
+    values_from_measure_report,
 };
 use vinted_draft::measure::{Measurement, MeasurementReport};
 
@@ -161,4 +162,34 @@ fn fails_if_entered_measurement_value_is_not_confirmed_in_dom() {
 
     let err = apply_measurements_to_bridge(&mut bridge, &values).unwrap_err();
     assert!(err.to_string().contains("Schulterweite"));
+}
+
+#[test]
+fn extracts_measurement_guide_instructions_and_modal_images() {
+    let modal_dom: DomSnapshot = serde_json::from_value(json!({
+        "url": "https://www.vinted.de/items/new",
+        "title": "Artikel verkaufen | Vinted",
+        "captured_at": "2026-12-12T16:45:00Z",
+        "open_options": [
+            {"text": "Schulterweite: Miss die Weite von Schulternaht zu Schulternaht an der Rückseite des Artikels."},
+            {"text": "Länge: Miss deinen Artikel vom oberen Ende des Halsausschnitts bis zum unteren Saum."},
+            {"text": "Länge: Miss deinen Artikel vom oberen Ende des Halsausschnitts bis zum unteren Saum."}
+        ],
+        "modal_images": [
+            {"src": "https://static.vinted.com/assets/guide-top.svg", "alt": "Messanleitung"},
+            {"src": "https://static.vinted.com/assets/guide-top.svg", "alt": "Messanleitung"}
+        ]
+    }))
+    .unwrap();
+
+    let guide = extract_measurement_guide(&modal_dom);
+    assert_eq!(guide.instructions.len(), 2);
+    assert!(guide.instructions[0].contains("Schulterweite"));
+    assert!(guide.instructions[1].contains("Länge"));
+    assert_eq!(guide.images.len(), 1);
+    assert_eq!(
+        guide.images[0].src,
+        "https://static.vinted.com/assets/guide-top.svg"
+    );
+    assert_eq!(guide.images[0].alt, "Messanleitung");
 }

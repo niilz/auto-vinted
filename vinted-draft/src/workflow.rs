@@ -18,7 +18,9 @@ use crate::materials::{
     apply_materials_to_bridge,
 };
 use crate::measure::bridge::{
-    MeasurementApplyReport, apply_measurements_to_bridge, extract_measurement_fields,
+    MEASUREMENT_GUIDE_CLOSE_TEXT, MEASUREMENT_GUIDE_LINK_TEXT, MeasurementApplyReport,
+    MeasurementGuide, apply_measurements_to_bridge, extract_measurement_fields,
+    extract_measurement_guide,
 };
 use crate::measure::provider::MeasurementProvider;
 use serde::{Deserialize, Serialize};
@@ -76,6 +78,11 @@ pub struct DraftWorkflowReport {
 pub trait WorkflowBridge {
     fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error>;
     fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error>;
+    /// Best-effort non-exact text click (used for links/modals like "Ratgeber zum Ausmessen").
+    /// Defaults to returning `None` on minimal test doubles that do not model modals.
+    fn try_click_text(&mut self, _target: &str) -> Option<DomSnapshot> {
+        None
+    }
     fn set_text(&mut self, target: &str, value: &str) -> Result<DomSnapshot, Error>;
     fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error>;
     fn attach_photo(&mut self, path: &Path) -> Result<DomSnapshot, Error>;
@@ -112,6 +119,14 @@ impl WorkflowBridge for LiveWorkflowBridge<'_> {
             target: target.to_owned(),
             exact: true,
         })
+    }
+
+    fn try_click_text(&mut self, target: &str) -> Option<DomSnapshot> {
+        self.exec_checked(&BrowserCommand::Click {
+            target: target.to_owned(),
+            exact: false,
+        })
+        .ok()
     }
 
     fn set_text(&mut self, target: &str, value: &str) -> Result<DomSnapshot, Error> {
@@ -358,6 +373,25 @@ fn collect_live_label_candidates(
     Ok((brands, sizes))
 }
 
+/// Best-effort open/read/close of Vinted's "Ratgeber zum Ausmessen" modal so
+/// external measurement providers receive category-specific instructions and
+/// diagram URLs without breaking categories that lack a guide link.
+fn fetch_measurement_guide(bridge: &mut dyn WorkflowBridge) -> Option<MeasurementGuide> {
+    let _ = bridge.try_click_text(MEASUREMENT_GUIDE_LINK_TEXT)?;
+    let modal_dom = bridge.inspect("workflow-measurement-guide").ok()?;
+    let guide = extract_measurement_guide(&modal_dom);
+    // Vinted's Radix dialog reliably closes on Escape; fall back to "Fertig"
+    // only if modal content is still visible after Escape.
+    let closed = bridge
+        .press_key("Escape")
+        .ok()
+        .is_some_and(|after| extract_measurement_guide(&after).is_empty());
+    if !closed {
+        let _ = bridge.try_click_text(MEASUREMENT_GUIDE_CLOSE_TEXT);
+    }
+    (!guide.is_empty()).then_some(guide)
+}
+
 /// Execute the full local draft creation workflow on an open `/items/new` tab.
 pub fn run_draft_workflow<F>(
     bridge: &mut dyn WorkflowBridge,
@@ -465,7 +499,8 @@ where
         ensure_no_vinted_error(&dom_now)?;
         let required = extract_measurement_fields(&dom_now);
         if !required.is_empty() {
-            let provided = provider.measure_required(&required)?;
+            let guide = fetch_measurement_guide(bridge);
+            let provided = provider.measure_required_with_guide(&required, guide.as_ref())?;
             warnings.extend(provided.warnings);
             for (k, v) in provided.values_cm {
                 resolved_measurements.entry(k).or_insert(v);

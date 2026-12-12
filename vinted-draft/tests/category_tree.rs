@@ -344,3 +344,89 @@ fn jev_category_chooser_bundles_noul_and_choice_and_suppresses_low_confidence() 
     handle.join().unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn reopens_closed_category_popover_and_replays_path_after_focus_loss() {
+    struct FocusLossBridge {
+        states: VecDeque<DomSnapshot>,
+        clicks: Vec<String>,
+        fail_once_target: Option<String>,
+    }
+
+    impl CategoryBridge for FocusLossBridge {
+        fn inspect(&mut self, _note: &str) -> Result<DomSnapshot, Error> {
+            self.states
+                .pop_front()
+                .ok_or_else(|| "Keine weiteren Snapshots".into())
+        }
+
+        fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error> {
+            self.clicks.push(target.to_owned());
+            if self.fail_once_target.as_deref() == Some(target) {
+                self.fail_once_target = None;
+                return Err(format!("Klick-Ziel nicht gefunden: {target}").into());
+            }
+            self.states
+                .front()
+                .cloned()
+                .ok_or_else(|| "Kein Snapshot nach Klick".into())
+        }
+    }
+
+    let closed = snap(
+        json!([{"data_testid": "catalog-select-dropdown-input", "label": "Kategorie wählen"}]),
+        json!([]),
+        json!([]),
+        json!([]),
+    );
+    let level_0 = snap(
+        json!([{"id": "catalog-5", "label": "Herren"}]),
+        json!([]),
+        json!([{"text": "Herren"}]),
+        json!([{"text": "Herren"}]),
+    );
+    let level_1 = snap(
+        json!([]),
+        json!([{"role": "radio", "id": "catalog-77", "label": "T-Shirts"}]),
+        json!([{"text": "T-Shirts"}]),
+        json!([{"text": "T-Shirts"}]),
+    );
+    let selected = snap(
+        json!([{"data_testid": "catalog-select-dropdown-input", "label": "T-Shirts"}]),
+        json!([]),
+        json!([]),
+        json!([]),
+    );
+
+    let mut bridge = FocusLossBridge {
+        states: VecDeque::from([
+            level_0, level_1, closed, // inspect after failed click sees closed popover
+            selected,
+        ]),
+        clicks: Vec::new(),
+        fail_once_target: Some("catalog-77".into()),
+    };
+    let mut chooser = FakeChooser {
+        picks: VecDeque::from([Some(ChoicePick {
+            label: "T-Shirts".into(),
+            fits_probability: 0.9,
+            choice_probability: 0.95,
+        })]),
+        calls: Vec::new(),
+    };
+
+    let report =
+        select_category_tree(&mut bridge, &mut chooser, &CategoryTreeConfig::default()).unwrap();
+    assert!(report.leaf_confirmed);
+    assert_eq!(report.path, vec!["Herren", "T-Shirts"]);
+    assert_eq!(
+        bridge.clicks,
+        vec![
+            "catalog-5",
+            "catalog-77", // fails due to focus loss
+            "catalog-select-dropdown-input",
+            "catalog-5",  // replayed path
+            "catalog-77", // retried click succeeds
+        ]
+    );
+}

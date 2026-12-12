@@ -18,7 +18,9 @@ use vinted_draft::measure::bridge::MeasurementField;
 use vinted_draft::measure::provider::{
     JevMeasurementProvider, MeasurementProvider, ProvidedMeasurements,
 };
-use vinted_draft::workflow::{DraftWorkflowRequest, WorkflowBridge, run_draft_workflow};
+use vinted_draft::workflow::{
+    DraftWorkflowRequest, WorkflowBridge, WorkflowHooks, run_draft_workflow,
+};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -183,10 +185,12 @@ fn workflow_measures_only_after_category_reveals_required_dom_fields() {
 
     let report = run_draft_workflow::<NoMatFn>(
         &mut bridge,
-        Some(&mut cat_chooser),
+        WorkflowHooks {
+            category_chooser: Some(&mut cat_chooser),
+            measurement_provider: Some(&mut provider),
+            ..WorkflowHooks::default()
+        },
         None,
-        None,
-        Some(&mut provider),
         &DraftWorkflowRequest {
             root_category: "Herren".into(),
             ..DraftWorkflowRequest::default()

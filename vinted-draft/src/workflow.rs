@@ -3,14 +3,16 @@
 //! measurement inputs, package size, and optional draft saving (never publishing).
 
 use crate::attributes::{
-    AttributeApplyReport, AttributeBridge, AttributeRequest, ColorChooser,
-    apply_attributes_to_bridge,
+    AttributeApplyReport, AttributeBridge, AttributeRequest, BRAND_TRIGGER_TESTID, ColorChooser,
+    ConditionChooser, SIZE_TRIGGER_TESTID, apply_attributes_to_bridge, extract_brand_options,
+    extract_size_options,
 };
 use crate::bridge::{BridgeClient, BrowserCommand, DomSnapshot};
 use crate::category_tree::{
     CategoryBridge, CategoryChooser, CategorySelectionReport, CategoryTreeConfig,
     select_category_tree,
 };
+use crate::labels::BrandSizeReport;
 use crate::materials::{
     MaterialAnalysis, MaterialApplyReport, MaterialBridge, MaterialOption,
     apply_materials_to_bridge,
@@ -302,14 +304,65 @@ pub fn save_draft_on_bridge(bridge: &mut dyn WorkflowBridge) -> Result<(), Error
     Ok(())
 }
 
+/// Pluggable brand/size label detector invoked with live Vinted dropdown candidates.
+pub trait LabelResolver {
+    fn resolve_labels(
+        &mut self,
+        brand_candidates: &[String],
+        size_options: &[String],
+    ) -> Result<BrandSizeReport, Error>;
+}
+
+/// Optional AI/measurement hooks injected into `run_draft_workflow`.
+#[derive(Default)]
+pub struct WorkflowHooks<'a> {
+    pub category_chooser: Option<&'a mut dyn CategoryChooser>,
+    pub color_chooser: Option<&'a mut dyn ColorChooser>,
+    pub condition_chooser: Option<&'a mut dyn ConditionChooser>,
+    pub label_resolver: Option<&'a mut dyn LabelResolver>,
+    pub measurement_provider: Option<&'a mut dyn MeasurementProvider>,
+}
+
+fn collect_live_label_candidates(
+    bridge: &mut dyn WorkflowBridge,
+    need_brand: bool,
+    need_size: bool,
+) -> Result<(Vec<String>, Vec<String>), Error> {
+    let mut brands = Vec::new();
+    if need_brand {
+        let _ = bridge.click_id(BRAND_TRIGGER_TESTID)?;
+        let dom = bridge.inspect("workflow-labels-brand-open")?;
+        ensure_no_vinted_error(&dom)?;
+        brands = extract_brand_options(&dom)
+            .into_iter()
+            .map(|o| o.label)
+            .collect();
+        if !dom.overlays.is_empty() {
+            let _ = bridge.press_key("Escape")?;
+        }
+    }
+
+    let mut sizes = Vec::new();
+    if need_size {
+        let _ = bridge.click_id(SIZE_TRIGGER_TESTID)?;
+        let dom = bridge.inspect("workflow-labels-size-open")?;
+        ensure_no_vinted_error(&dom)?;
+        sizes = extract_size_options(&dom)
+            .into_iter()
+            .map(|o| o.label)
+            .collect();
+        if !dom.overlays.is_empty() {
+            let _ = bridge.press_key("Escape")?;
+        }
+    }
+    Ok((brands, sizes))
+}
+
 /// Execute the full local draft creation workflow on an open `/items/new` tab.
-#[allow(clippy::too_many_arguments)]
 pub fn run_draft_workflow<F>(
     bridge: &mut dyn WorkflowBridge,
-    category_chooser: Option<&mut dyn CategoryChooser>,
-    color_chooser: Option<&mut dyn ColorChooser>,
+    hooks: WorkflowHooks<'_>,
     mut material_resolver: Option<F>,
-    measurement_provider: Option<&mut dyn MeasurementProvider>,
     request: &DraftWorkflowRequest,
 ) -> Result<DraftWorkflowReport, Error>
 where
@@ -334,7 +387,7 @@ where
         }
     }
 
-    let category = if let Some(chooser) = category_chooser {
+    let category = if let Some(chooser) = hooks.category_chooser {
         let mut adapter = BridgeAdapter(bridge);
         let cfg = CategoryTreeConfig {
             root_category: if request.root_category.is_empty() {
@@ -360,18 +413,40 @@ where
         None
     };
 
-    let attributes = if color_chooser.is_some()
-        || request.brand.is_some()
-        || request.size.is_some()
+    let mut effective_brand = request.brand.clone();
+    let mut effective_size = request.size.clone();
+    if let Some(resolver) = hooks.label_resolver
+        && (effective_brand.is_none() || effective_size.is_none())
+    {
+        let (brand_candidates, size_options) = collect_live_label_candidates(
+            bridge,
+            effective_brand.is_none(),
+            effective_size.is_none(),
+        )?;
+        let detected = resolver.resolve_labels(&brand_candidates, &size_options)?;
+        warnings.extend(detected.warnings);
+        if effective_brand.is_none() {
+            effective_brand = detected.brand.map(|m| m.label);
+        }
+        if effective_size.is_none() {
+            effective_size = detected.size.map(|m| m.label);
+        }
+    }
+
+    let attributes = if hooks.color_chooser.is_some()
+        || hooks.condition_chooser.is_some()
+        || effective_brand.is_some()
+        || effective_size.is_some()
         || request.condition.is_some()
     {
         let mut adapter = BridgeAdapter(bridge);
         let attr = apply_attributes_to_bridge(
             &mut adapter,
-            color_chooser,
+            hooks.color_chooser,
+            hooks.condition_chooser,
             &AttributeRequest {
-                brand: request.brand.clone(),
-                size: request.size.clone(),
+                brand: effective_brand,
+                size: effective_size,
                 condition: request.condition.clone(),
             },
         )?;
@@ -385,7 +460,7 @@ where
     // Discover which measurement inputs Vinted actually unlocked for the chosen
     // category, then invoke `measurement_provider` ONLY for those required fields.
     let mut resolved_measurements = request.measurements.clone();
-    if let Some(provider) = measurement_provider {
+    if let Some(provider) = hooks.measurement_provider {
         let dom_now = bridge.inspect("workflow-discover-measurements")?;
         ensure_no_vinted_error(&dom_now)?;
         let required = extract_measurement_fields(&dom_now);

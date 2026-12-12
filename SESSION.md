@@ -1,3 +1,7 @@
 - `check-config` setzt derzeit ohne `RULER_LENGTH_CM` implizit 50 cm. Vor dem Geometrie-PoC fehlende und ausdrücklich gesetzte Referenzlänge unterscheiden, damit bei unlesbarer Skala keine scheinbar gemessenen Maße entstehen.
 - Bridge-Queue: `GET /commands/next` entnimmt einen Auftrag sofort; bei Verbindungsabbruch kann der Status dauerhaft `pending` bleiben. Vor weiteren Upload-Tests Abbruch-/Quittierungsverhalten klären, nicht blind erneut ausführen.
 - `/usr/local/cargo/registry` geht beim Neu-Erstellen des Devcontainers (z. B. nach `forwardPorts`-Änderung) verloren; ein persistentes Volume in `devcontainer.json` würde `cargo --offline` über Container-Rebuilds hinweg lauffähig halten.
+
+- `category_tree.rs`: Wenn das Radix-Kategorie-Popover während eines mehrsekündigen Jev-Aufrufs durch Fokusverlust zuklappt (`menu_count=0`), schlägt `click(catalog-<id>)` fehl; wie bei `materials.rs`/`attributes.rs` Auto-Reopen (+ Pfad-Wiederherstellung) nachrüsten.
+- Beschreibungs-Qualität (Foto-Input-Agent): Ausführlichere Vinted-Beschreibungen generieren inkl. kurzer Einsatzbereich-Liste („wofür geeignet“) und passender Hashtags; ggf. Vinted-Best-Practices-Skill erstellen/einbinden.
+- Mess-Ratgeber („Ratgeber zum Ausmessen“): Nach Kategorie-Wahl den Vinted-Link/Modal öffnen, das kategorie-spezifische Referenzbild (`img src` / Screenshot) aus dem DOM auslesen und im `--measure-cmd`-Payload an den Foto-Input-Agent mitgeben, damit bei jeder Kategorie (Shirt, Hose, Jacke, …) exakt nach Vinteds Messpunkten gemessen wird.

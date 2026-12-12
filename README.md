@@ -1,6 +1,12 @@
 # auto-vinted
 
-Das eigenständige Rust-Tool liegt in [`vinted-draft/`](vinted-draft/README.md). Dort stehen die Startbefehle und der [Modulplan](vinted-draft/ARCHITEKTUR.md). Hermes und n8n sind mögliche externe Aufrufer, keine Voraussetzungen für das Tool.
+Lokaler, kostensensitiver Workflow zur Erstellung von Vinted-Entwürfen (ohne automatische Veröffentlichung).
+
+- **Rust-Core & CLI:** [`vinted-draft/`](vinted-draft/README.md) ([Architektur & Modulübersicht](vinted-draft/ARCHITEKTUR.md))
+- **Browser-Bridge (Firefox / Violentmonkey):** [`vinted-bridge/vinted-bridge.user.js`](vinted-bridge/vinted-bridge.user.js)
+- **Ablaufdiagramm:** [`sequence-diagram.txt`](sequence-diagram.txt)
+
+Hermes, Pi, Antigravity oder n8n sind mögliche externe Aufrufer (Foto-Input-Agent), keine Voraussetzungen für das Rust-Tool.
 
 ## Vinted-Titel und -Beschreibungen (Pi & Antigravity)
 

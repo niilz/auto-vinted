@@ -1,32 +1,42 @@
-# Modulplan für `vinted-draft`
+# Architektur & Modulübersicht (`vinted-draft`)
 
-**Implementiert:** `analyze FOTO` verbindet `classification.rs` mit dem Rust-SDK-Adapter in `analysis.rs` und gibt Klassifikation und Lokalisierung als JSON aus. `measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD]` kalibriert in `src/measure/` (`mod.rs`, `overlay.rs`) deterministisch `px_per_cm` aus zwei extern gelesenen Zollstock-Marken und rechnet beliebige, vom Vision-LLM passend zum Vinted-Formular gelieferte Punktpaare in Zentimeter um — komplett ohne Bildverarbeitungs-Schwellwerte oder kleidungsspezifische Heuristiken. `gui-probe` (`src/gui_probe.rs`) und `gui-fill` (`src/gui_fill/`) setzen den Jev-gestützten Computer-Use-Ablauf für den normalen macOS-Browser um. `bridge` (`src/bridge.rs` + `vinted-bridge/vinted-bridge.user.js`) stellt zusätzlich eine SOP-/Header-geschützte lokale HTTP-Brücke bereit, die direkt aus dem Devcontainer heraus Textfelder im normalen Firefox ausfüllt und den dynamischen Live-DOM (inkl. nachgeladener Kategorien/Material-Checkboxen) ausliest. `geometry.rs` und `images.rs` verarbeiten vorgegebene Messpunkte und den Zuschnitt weiterhin separat. Weitere Pfade unten sind Entwurfsentscheidungen, keine implementierten Features. Sie werden mit ihrem jeweiligen PoC angelegt; insbesondere gibt es noch kein `create`.
+`vinted-draft` automatisiert die Erstellung von Vinted-Entwürfen auf `https://www.vinted.de/items/new` über eine lokale HTTP-DOM-Bridge (`127.0.0.1:4720`) und ein Violentmonkey-Userscript im normalen Firefox. Der vollständige Ablauf ist in [`../sequence-diagram.txt`](../sequence-diagram.txt) dokumentiert.
 
-| Modul unter `src/` | Eingang → Ergebnis und Zuständigkeit |
+**Sicherheitsprinzipien:**
+- Veröffentlichen (`upload-form-save-button` / `Hochladen`) ist in Rust und im Userscript hart blockiert.
+- Unbekannte Pflichtfelder (Größe, Zustand, Marke, Materialien, fehlende Maße) werden nicht geraten, sondern bleiben offen und erscheinen als Prüfhinweis im JSON-Report.
+- Keine stillen Retries bei bezahlten API-Aufrufen und kein automatisches Neuladen bei Vinted-Fehlern.
+
+## Aktive Module unter `src/`
+
+| Modul | Zuständigkeit |
 | --- | --- |
-| `main.rs` (CLI) | Argumente → Core-Aufruf. Heute `check-config`; später `create --dir … [--price …] [--notes …]` mit maschinenlesbarem Ergebnis auf stdout und Diagnose auf stderr. |
-| `config.rs` | Prozessumgebung → validierte Einstellungen. Später Schlüssel nur für den tatsächlich gewählten Anbieter verlangen. |
-| `input.rs` | Artikelordner, Preis und Notizen → geprüfte Fotoliste mit Rollen (Messbild, Etikett, Galerie). Bei unklarem Messbild Rückfrage statt stiller Auswahl. |
-| `vision.rs` | Messbild → Kategorie, Kleidungs- und Zollstockbox sowie, wenn lesbar, Position und Wert zweier Skalenstriche. Prüft Ergebnisse der Adapter; bei unbrauchbaren Koordinaten oder unzureichender Sicherheit höchstens einmal den konfigurierten Fallback versuchen. Protokolliert Anbieter und Auswahlgrund, keine Bilddaten oder Schlüssel. |
-| `providers/jev.rs` | Kapselt die experimentelle `box`-Antwort und gibt Boxen im Pixelsystem des orientierten Originalbildes zurück. `choice` wählt aus vorgegebenen Optionen, sowohl für die Bildklassifikation als auch für das Formular. Keine erfundene Konfidenz, falls die API keinen Wert liefert. |
-| `providers/multimodal.rs` | Adapter für das konfigurierbare Vision-/Textmodell. Getrennte Aufträge für optionale Vision-Ersatzanalyse und für den Copy/OCR-Call; die Textgenerierung löst keine erneute Geometrieanalyse aus. |
-| `geometry.rs` | Zwei Skalenstriche → cm pro Pixel; Kleidungsbox → ungefähre Außenbreite und -länge. Ohne lesbare Marken nur mit **expliziter** sichtbarer Referenzlänge und erkannten Endpunkten rechnen. Sonst keine Maßangabe. Kein Netz-/Dateizugriff. |
-| `images.rs` | Original + geprüfte Boxen → lokale Bildkopie ohne oberen Zollstockstreifen. Würde der Schnitt das Kleidungsstück treffen, zur Prüfung markieren statt automatisch zu schneiden. Originale und Etikettfotos bleiben unverändert. |
-| `listing.rs` | Fotos einschließlich Etiketten, Kategorie, optionale Maße, Preis und Notizen → ein strukturierter Copy/OCR-Aufruf. Validiert Titel, Beschreibung, Größe, Marke, Material, Farbe, Zustand und Preis. Unlesbare Angaben bleiben offen; ein vorgegebener Preis hat Vorrang. |
-| `browser.rs` | Geprüfte Inseratdaten und Bildpfade → lokales Playwright-Backend mit angemeldeter Sitzung. Liest sichtbare Dropdown-Optionen, lässt Jev aus genau diesen wählen und prüft die Auswahl. Liefert erst nach Bestätigung durch die Seite einen Entwurfsnachweis. Bei Login-Prüfung, Challenge oder unklarem Speicherbutton abbrechen. Keine Aktion zum Veröffentlichen. |
-| `workflow.rs` | Verbindet die Schritte hinter `create`. Übergibt nur geprüfte Ergebnisse; meldet fehlende Angaben oder einen unbestätigten Speicherstatus an den Aufrufer. Bei unklarem Status nicht blind erneut hochladen. |
+| `main.rs` | CLI-Einstieg (`create`, `bridge`, `bridge-exec`, `analyze`, `crop`, `measure`, `materials`, `check-config`). Maschinenlesbares JSON auf `stdout`, strukturierte Diagnose auf `stderr`. |
+| `lib.rs` | Öffentliche Bibliotheksschnittstelle des Cores. |
+| `config.rs` | Lädt `.env` und Prozessvariablen (`TYPESAFE_API_KEY` / `JEV_API_KEY`, `RULER_LENGTH_CM`). |
+| `images.rs` | EXIF-korrekte Dekodierung (JPEG/PNG/WebP/PNM), Metadaten-Entfernung, Upload-Skalierung und nicht-destruktiver lokaler Zollstock-Zuschnitt (`crop_from_analysis`). |
+| `classification.rs` | Geschlossene Basis-Taxonomie und Konfidenzregeln (`>= 0.7`) für die Grobanalyse. |
+| `analysis.rs` | Jev-SDK-Adapter (`typesafe-ai-sdk`, `jev-1.14.0`): erkennt `ruler_box`, `garment_box`, Kategorie und Untertyp. |
+| `bridge.rs` | Lokaler HTTP-Server (`BridgeServer`, SOP-/Header-geschützt ohne manuelles Token) + `BridgeClient` zur Steuerung von `vinted-bridge/vinted-bridge.user.js`. |
+| `category.rs` | Einzel-Schritt-Kategorienavigation und DOM-Verifikation (`bridge-exec category`). |
+| `category_tree.rs` | Dynamische Live-Kategoriebaum-Navigation: Ebene 0 deterministisch (`Herren`, 0 Jev-Calls), ab Ebene 1 Jev (`Noul` + `Choice`) bis zur bestätigten Endkategorie, inkl. Radix-Auto-Reopen bei Fokusverlust. |
+| `materials.rs` | 3-Schritt-Materialerkennung: Etikett-Foto finden (`Noul` + `Box`), lokal zuschneiden (`12 %` Rand), gebündelte `Noul`-Batches gegen die live ausgelesenen `material-*`-Checkboxen, inkl. Auto-Reopen und Verifikation. |
+| `labels.rs` | Gebündelter Marken- & Größen-Etikett-Scan (1 Jev-Call je Foto), lokaler Zuschnitt und Abgleich gegen Vinteds Live-Dropdown/Größenraster. |
+| `attributes.rs` | Verifizierte Auswahl von Marke, Größe, Zustand (`ConditionChooser` / `JevConditionChooser`) und bis zu 2 Farben (`ColorChooser` / `JevColorChooser`, inkl. Auto-Reopen). |
+| `measure/mod.rs` | Deterministische Maßstab-Kalibrierung (`px_per_cm` aus zwei `ruler_marks`) und euklidische Umrechnung beliebiger `spans` in cm (Pixel oder normalisiert, ohne CV-Heuristiken). |
+| `measure/overlay.rs` | Rendert Kalibrierungs- und Messlinien als PNG-Kontrollbild (ohne Überschreiben). |
+| `measure/bridge.rs` | Liest dynamisch freigeschaltete `measurement-*--input`-Felder sowie Vinteds „Ratgeber zum Ausmessen“ (`instructions` + `modal_images`) aus dem Live-DOM und trägt verifizierte cm-Werte ein. |
+| `measure/provider.rs` | `MeasurementProvider`-Trait für späte Messung erst nach Kategoriewahl, inkl. generischem `CommandMeasurementProvider` (`--measure-cmd`) mit `measurement_guide`-Payload. |
+| `workflow.rs` | End-to-End-Orchestrierung (`run_draft_workflow`, `WorkflowHooks`): Foto-Upload-Verifikation, Texte, Kategoriebaum, Materialien, Labels, Attribute, Mess-Ratgeber, späte Messung, Paketgröße und optionales `Entwurf speichern`. |
 
-`lib.rs` ist der Einstieg in den Core. CLI und ein optionaler späterer HTTP-Wrapper benutzen denselben Workflow. Hermes/n8n kümmern sich um Trigger, Dateieingang und Rückmeldungen, nicht um Bildkalibrierung oder Browserlogik.
+## Legacy / Fallback-Module
 
-## Material aus Etikett und Live-Optionen (geplant)
+| Modul | Status |
+| --- | --- |
+| `geometry.rs` | Früher Offline-Geometrie-PoC (mit `examples/replay_crop.rs`); produktiv durch `measure/mod.rs` abgelöst. |
+| `gui_probe.rs`, `gui_fill/` | Früher macOS-Computer-Use-PoC (Screenshot + Jev-Boxen + macOS-Klicks). Bewusst als Fallback behalten; der aktive Standardweg ist die Violentmonkey-DOM-Bridge (`bridge` / `create`). |
 
-1. Je Foto getrennt fragen, ob eine Faserzusammensetzung sichtbar ist (`Noul`), und deren Position lokalisieren (`Box`, nur bei bestätigter Präsenz verwenden). Ein reines Waschsymboletikett oder Markenlogo ist kein Beleg. Ausschnitt lokal aus dem aufrecht orientierten Original erzeugen; den Rest der Galerie nicht erneut übertragen.
-2. Nach Wahl der Endkategorie die tatsächlich verfügbaren Material-Checkboxen samt Auswahlgrenze aus dem Live-DOM sammeln. Dem Modell den Etikettausschnitt einmal als gemeinsamen Kontext geben. Je Option eine unabhängige `Noul`-Frage, z. B. „Nennt die Faserzusammensetzung auf diesem Etikett Baumwolle (Cotton)?“, plus getrennte Lesbarkeitsfrage. Mehrere gleichzeitig positive Antworten sind zulässig; keine exklusive `Choice` und nicht ein HTTP-Aufruf pro Material. Bei langen Listen nur bei Bedarf in begrenzte Pakete teilen.
-3. Rust prüft Lesbarkeit, Antwortwahrscheinlichkeit, eindeutige Zuordnung und tatsächliches DOM-Limit. Nur belegte Optionen setzen; bei widersprüchlichen Etiketten, unklarer Zuordnung von Oberstoff/Futter oder zu vielen Treffern nichts willkürlich auswählen, sondern Prüfhinweis. Herkunft (Foto/Ausschnitt) und bestätigte Werte im Analyseartefakt wiederverwenden. Fehlende Angaben verhindern den Draft nicht, sofern das Formular sie nicht verlangt. Kein zusätzlicher OCR-/LLM-Aufruf im Standardweg; nur bei Bedarf für wortgetreue Prozentangaben oder mit ausdrücklich freigegebenem Fallback. Für Farben gilt die separate Formulargrenze (im COS-Test: maximal zwei).
+## Browser-Bridge (`../vinted-bridge/`)
 
-## Nachweis pro Ausbaustufe
-
-1. **Vision/Crop:** Mit festen Anbieterantworten Fallback, Maßstab, unlesbare Marken und einen überlappenden Schnitt offline testen. Einen bewusst gestarteten Live-Lauf am Referenzfoto mit bekannten Maßen vergleichen.
-2. **Browser-Smoke-Test:** Separater manueller Start mit lokalem Profil und Testbild; nur Session und Upload prüfen, weder speichern noch veröffentlichen.
-3. **Formular:** Auswahl und Abbruchpfade an lokalem Testformular prüfen; separat auf Vinted ausschließlich das Speichern als Entwurf bestätigen.
-4. **Integration:** `create` mit Testadaptern vom Artikelordner bis zur Entwurfsbestätigung testen, bevor ein Orchestrator angebunden wird.
+- [`vinted-bridge.user.js`](../vinted-bridge/vinted-bridge.user.js) (`v0.7.2`): Läuft auf `https://www.vinted.de/items/new`, pollt die lokale Bridge, führt `inspect_dom`, `attach_photo`, `set_text`, `click` (inkl. Radix-Pointer-Events) und `press_key` aus und blockiert `upload-form-save-button`.
+- Tests via `node --test vinted-bridge/*.test.js`.

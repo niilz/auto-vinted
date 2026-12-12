@@ -1,107 +1,75 @@
 # vinted-draft
 
-Lokaler Rust-Core für Vinted-Entwürfe. `check-config` und die Tests laufen offline. Kein Browserzugriff, keine Veröffentlichung.
+Lokaler Rust-Core und CLI für automatisierte Vinted-Entwürfe auf `https://www.vinted.de/items/new` — gesteuert über eine lokale HTTP-DOM-Bridge (`vinted-bridge/vinted-bridge.user.js`) und Jev (`typesafe-ai-sdk`, `jev-1.14.0`). **Veröffentlicht niemals automatisch** (`Hochladen` ist hart blockiert).
 
-Vom Repository-Stamm aus:
+Siehe auch: [Architektur & Modulübersicht](ARCHITEKTUR.md) und [Sequenzdiagramm](../sequence-diagram.txt).
+
+## Setup & Offline-Tests
 
 ```sh
 cd vinted-draft
 test -e .env || cp .env.example .env
-# Die CLI lädt eine lokale .env automatisch (Prozessvariablen haben Vorrang):
+# .env wird automatisch geladen (Prozessvariablen haben Vorrang):
 cargo run -- check-config
-cargo test
+cargo test --offline --locked --all-targets
+cd .. && node --test vinted-bridge/*.test.js
 ```
 
-Ohne `.env` funktioniert `cargo run -- check-config` ebenfalls. `RULER_LENGTH_CM` ist die sichtbare Referenzlänge in Zentimetern (Standard: 50). Die CLI prüft weder Schlüssel noch Erreichbarkeit von Diensten.
+Für Live-Jev-Aufrufe wird `TYPESAFE_API_KEY` (oder `JEV_API_KEY`) in `.env` oder der Umgebung benötigt.
 
-## Implementierungsstand
+## Standard-Workflow (End-to-End mit Firefox-Bridge)
 
-Der vollständige [Modulplan](ARCHITEKTUR.md) trennt die geplanten Verantwortlichkeiten. Heute ausführbar sind:
-
-- `src/main.rs`: dünne CLI für Menschen und spätere Orchestratoren.
-- `src/lib.rs`, `src/config.rs`: wiederverwendbarer Core mit validierter Konfiguration.
-- `tests/config.rs`: isolierte CLI-Tests ohne lokale Schlüssel oder Netzwerk.
-
-### Klassifikation eines Übersichtsbilds
-
-`src/classification.rs` enthält die Taxonomie und die Entscheidungslogik als Rust-Bibliothek. Ein austauschbarer Anbieter liefert eine `Decision` je Auswahl: ausgewählte Bezeichnung, Wahrscheinlichkeit der Auswahl und Wahrscheinlichkeit, dass überhaupt eine Option passt. `classify` fragt nur bei bestätigter Gruppe nach passenden Untertypen und liefert bei Unsicherheit einen Prüfhinweis. Offline testen: `cargo test --test classification`.
-
-`analyze FOTO` verwendet das Rust-SDK `typesafe-ai-sdk`. Der Aufruf dekodiert das Foto direkt in Rust (JPEG, PNG, WebP, PNM; kein externes Bildprogramm nötig) und sendet ein aufrecht orientiertes, verkleinertes JPEG ohne Metadaten an TypeSafe (Jev 1.14). Er benötigt `TYPESAFE_API_KEY` oder `JEV_API_KEY`. Kosten: eine Anfrage für Gruppe, Präsenz und Boxen; höchstens eine zweite für den Untertyp. Keine automatischen Wiederholungen und kein stiller Anbieterwechsel.
-
-Bewusster **Live-Aufruf**, aus `vinted-draft/` (nicht Teil der Tests):
+### 1. Lokale Bridge starten
+In einem Terminal (auch aus dem Devcontainer heraus mit freigegebenem Port `4720`):
 
 ```sh
-mkdir -p ../tmp/item1
-cargo run -- analyze ../tmp/item1/uebersicht.jpg > ../tmp/item1/analysis.pending && mv ../tmp/item1/analysis.pending ../tmp/item1/analysis.json
+cd vinted-draft
+cargo run -- bridge --plan ../tmp/cos-fill-plan.json --addr [::]:4720 --out-dir ../tmp/vinted-dom
 ```
 
-stdout enthält nur das Ergebnis-JSON, stderr die Diagnose. `image_size` ist `[Breite,Höhe]` des aufrecht orientierten Originals. `ruler_box` und `garment_box` sind `[links,oben,rechts,unten]` in dessen Pixeln (Enden exklusiv). Ohne bestätigte Präsenz wird keine Box weitergegeben. `warnings` enthält maschinenlesbare Gründe, etwa `ruler_not_detected`, `category_unconfirmed` oder `no_safe_top_crop`. Das Kommando verändert das Bild nicht und behauptet keine Maße; Messung und Zuschnitt sind separate Schritte. Ein technischer Fehler liefert einen Fehlerstatus statt einer leeren Klassifikation.
+Im macOS-Firefox muss [`../vinted-bridge/vinted-bridge.user.js`](../vinted-bridge/vinted-bridge.user.js) (`v0.7.2`) in Violentmonkey aktiv und `https://www.vinted.de/items/new` geöffnet sein.
 
-Offline-Vertragstest mit echtem SDK, synthetischem Foto und lokalem HTTP-Server: `cargo test --locked --test jev_http`. Er testet **nicht** die Erkennungsqualität des Modells.
-
-### Deterministische Maßberechnung aus Zollstock-Marken & Messpunkten
-
-`measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD]` rechnet zwei vom Vision-LLM/Agenten abgelesene Zollstock-Marken (`ruler_marks`) und beliebige gewünschte Messpunkt-Paare (`spans`) deterministisch in Zentimeter um (`src/measure/`, kein API-Aufruf, keine Bildverarbeitungs-Schwellwerte):
+### 2. Kompletten Entwurf erstellen (`create`)
+Ein einziger Befehl übernimmt Zollstock-Erkennung + lokalen Zuschnitt (`analyze` + `crop`), verifizierten Foto-Upload, Texte, dynamischen Kategoriebaum (`Herren` fest auf Ebene 0), Materialien, Marken-/Größen-Etiketten, Zustand, Farben, Auslesen von „Ratgeber zum Ausmessen“, späte Messung via `--measure-cmd` und optionales `Entwurf speichern`:
 
 ```sh
-cargo run -- measure ../tmp/item1/uebersicht.jpg ../tmp/item1/analysis.json --input ../tmp/item1/measure_input.json --overlay ../tmp/item1/overlay.png
+cd vinted-draft
+cargo run -- create \
+  --photo ../tmp/cos-oberteil-mit-zollstock.jpg \
+  --photo ../tmp/cos-material-label.jpg \
+  --root Herren \
+  --title "COS Herren Langarmshirt in Dunkelgrün" \
+  --description "…" \
+  --price 18 \
+  --measure-cmd ../tmp/e2e-agent-measure.sh \
+  --measure-overlay ../tmp/demo-overlay.png
 ```
 
-- **Eingabe (`INPUT.json`):** `ruler_marks` (zwei Marken `{"at": [x, y], "cm": 10.0, "space": "pixels" | "normalized"}`) und `spans` (beliebige Punktpaare `{"label": "…", "from": [x1, y1], "to": [x2, y2], "space": "pixels" | "normalized"}`, `space` standardmäßig `pixels`).
-- **Validierung & Umrechnung:** Prüft Bildgröße gegen `analysis.json`, lehnt ungültige Marken oder Punktpaare mit Warnungen (`invalid_ruler_marks`, `invalid_points:<label>`) ab statt zu raten und rechnet `px_per_cm` sowie jedes Maß exakt über den euklidischen Abstand.
-- **`--overlay PFAD` (`measure::overlay`):** Zeichnet Kalibrierungslinie (Cyan) und alle gemessenen Linien in ein PNG-Kontrollbild (überschreibt keine bestehenden Dateien).
-- Offline-Tests: `cargo test --locked --test measure`.
+- **Spätes `--measure-cmd`:** Wird erst nach der Kategoriewahl aufgerufen, wenn Vinted die benötigten `measurement-*--input`-Felder freigeschaltet hat. Erhält `{ photo, image_size, ruler_box, required_fields, measurement_guide }` auf `stdin` und liefert `{ ruler_marks, spans }` auf `stdout`. Rust berechnet alle cm-Werte deterministisch.
+- **`--save-draft`:** Speichert optional als Entwurf (`upload-form-save-draft-button`). Ohne Flag bleibt das Formular ungespeichert zur Prüfung im Browser offen.
+- **JSON-Report (`stdout`):** Enthält alle verifizierten Felder sowie `warnings` für bewusst offen gelassene Angaben (z. B. fehlendes Größen-Etikett).
 
-### Dry-Run Computer-Use-Probe (`gui-probe`)
+## Atomare Einzelbefehle (für Debugging & Agent-Nachbesserung)
 
-`gui-probe` prüft in einem einzigen gebündelten Jev-Aufruf einen Screenshot der Vinted-Oberfläche (nur lesend, **keine Klicks oder Tastatureingaben**):
+Alle Schritte sind auch einzeln aufrufbar, ohne einen ganzen Lauf neu starten zu müssen:
 
 ```sh
-# Auf macOS: 3 s Countdown (Browserfenster in den Vordergrund holen), Screenshot + Jev-Boxen + Kontrollbild:
-cargo run -- gui-probe --capture --delay 3 --targets Titel,Beschreibung,Kategorie,Preis --overlay ../tmp/gui-probe-overlay.png
+# Bildanalyse, lokaler Zuschnitt & deterministische Messung (ohne Browser):
+cargo run -- analyze ../tmp/foto.jpg > ../tmp/analysis.json
+cargo run -- crop ../tmp/foto.jpg ../tmp/analysis.json --out ../tmp/cropped.jpg
+cargo run -- measure ../tmp/foto.jpg ../tmp/analysis.json --input ../tmp/measure_input.json --overlay ../tmp/overlay.png
 
-# Plattformunabhängig auf vorhandenem Screenshot:
-cargo run -- gui-probe --image ../tmp/vinted-screen.png --targets Titel,Beschreibung,Kategorie,Preis --overlay ../tmp/gui-probe-overlay.png
+# Live-DOM-Einzelschritte gegen die laufende Bridge:
+cargo run -- bridge-exec inspect [NOTE]
+cargo run -- bridge-exec auto-category ../tmp/cropped.jpg --root Herren
+cargo run -- bridge-exec auto-materials ../tmp/cropped.jpg ../tmp/label.jpg
+cargo run -- bridge-exec auto-labels ../tmp/cropped.jpg ../tmp/label.jpg
+cargo run -- bridge-exec auto-attributes ../tmp/cropped.jpg [--brand …] [--size …] [--condition …]
+cargo run -- bridge-exec auto-measurements --report ../tmp/measure-report.json
+cargo run -- bridge-exec package-size Mittel
+cargo run -- bridge-exec save-draft
 ```
 
-- Prüft per Jev-`Noul`, ob eine Sicherheitsprüfung/CAPTCHA (`challenge_blocked`), eine Login-Maske (`login_required`) oder das Vinted-Inseratsformular (`form_ready`) sichtbar ist. Bei Blockade oder fehlendem Formular werden keine Ziel-Boxen weitergegeben.
-- Lokalisiert alle angeforderten Felder in demselben Request (`Noul` + `Box`) und gibt Pixel-Boxen sowie Klick-Zentren (`center`) als JSON aus; `--overlay` zeichnet Boxen + Fadenkreuze ins Kontrollbild.
-- Offline-Tests: `cargo test --locked --test gui_probe`.
+## Legacy / Fallback (macOS Computer-Use)
 
-### macOS Computer-Use Ausfüll-PoC (`gui-fill`)
-
-`gui-fill` aktiviert den lokalen Browser (Standard: `Firefox`), lokalisiert alle noch offenen Felder je Viewport gebündelt per Jev (`Noul` + `Box`), rechnet Retina-Pixel automatisch in logische macOS-Koordinaten um, füllt Textfelder per Clipboard (`pbcopy` + `Cmd+A` / `Cmd+V`) aus und scrollt für noch nicht sichtbare Felder kontrolliert nach unten — ohne jemals zu speichern oder zu veröffentlichen:
-
-```sh
-# Zuerst sicher testen (aktiviert Browser + scrollt + lokalisiert, klickt & tippt aber noch nichts):
-cargo run -- gui-fill --plan ../tmp/cos-fill-plan.json --dry-run
-
-# Danach Textfelder wirklich eintragen (benötigt macOS Bedienungshilfen/Accessibility für das Terminal):
-cargo run -- gui-fill --plan ../tmp/cos-fill-plan.json
-```
-
-- Bricht bei erkannter Sicherheitsprüfung (`challenge_blocked`) oder Login-Wand (`login_required`) sofort ab, bevor geklickt oder gescrollt wird.
-- Offline-Tests (inkl. Retina-Umrechnung & Scroll-State-Machine): `cargo test --locked --test gui_fill`.
-
-### Lokale DOM-Brücke (auch aus dem Devcontainer: `bridge`)
-
-`bridge` startet einen SOP-/Header-geschützten lokalen HTTP-Server (`src/bridge.rs`, ohne manuelles Token-Kopieren), der mit dem Violentmonkey-Userscript unter [`../vinted-bridge/vinted-bridge.user.js`](../vinted-bridge/vinted-bridge.user.js) im normalen macOS-Firefox spricht:
-
-```sh
-cargo run -- bridge --plan ../tmp/cos-fill-plan.json --addr 0.0.0.0:4720
-```
-
-- Liefert den Plan (`GET /plan`) zum direkten Ausfüllen von Textfeldern aus dem Devcontainer heraus und speichert Live-DOM-Snapshots inkl. offener Dropdown-/Material-Checkbox-Optionen (`POST /dom`) unter `../tmp/vinted-dom/`.
-- Offline-Tests: `cargo test --locked --test bridge`.
-
-### PoC 1a: Offline-Messung und Zuschnitt
-
-Die Bildverarbeitung (EXIF-Ausrichtung, Zuschnitt und PNG-Ausgabe ohne Metadaten) läuft direkt in Rust über die Crate `image`, ohne externes Bildprogramm. Im Paketordner lässt sich der Bildschritt ohne API und mit synthetischem Foto durchspielen:
-
-```sh
-mkdir -p ../tmp
-python3 -c 'open("../tmp/sample.ppm","wb").write(b"P6\n100 100\n255\n" + b"\x80\x80\x80"*1000 + b"\x00\x00\xff"*9000)'
-cargo run --example replay_crop -- ../tmp/sample.ppm ../tmp/crop.png 0,0,100,10 5,12,85,92 10,5,10 70,5,40
-```
-
-Nach den Pfaden folgen Zollstock- und Kleidungsbox (`links,oben,rechts,unten`, Enden exklusiv), dann zwei Skalenstriche (`x,y,cm`). Alle Koordinaten beziehen sich auf das aufrecht orientierte Bild. Erwartung: ca. 40 × 40 cm Außenmaße und ein 100 × 90 px großes PNG. Bestehende Ausgaben werden nicht überschrieben. Die Skalenwerte sind hier **Testdaten**, keine OCR-Ergebnisse; `RULER_LENGTH_CM` wird nicht verwendet. Browser, Texterstellung und Orchestratoren sind noch nicht implementiert.
+`gui-probe` und `gui-fill` stammen aus dem früheren macOS-Screenshot-/Klick-Ansatz und bleiben als Fallback im Code erhalten (`cargo test --locked --test gui_probe --test gui_fill`). Für den normalen Betrieb wird stattdessen die Violentmonkey-DOM-Bridge (`bridge` + `create`) verwendet.

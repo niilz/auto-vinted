@@ -1,4 +1,4 @@
-# vinted-bridge (Violentmonkey Userscript `v0.7.1`)
+# vinted-bridge (Violentmonkey Userscript `v0.7.2`)
 
 Autonome lokale DOM-Brücke zwischen deinem normalen Firefox (`https://www.vinted.de/items/new*`) und `vinted-draft bridge` (im Devcontainer oder auf dem Host).
 
@@ -9,7 +9,7 @@ Autonome lokale DOM-Brücke zwischen deinem normalen Firefox (`https://www.vinte
 ## Einmaliges Setup / Update in Firefox (~20 Sekunden)
 
 1. Auf das **Violentmonkey**-Icon klicken → Skript **„Vinted Draft Local Bridge“** bearbeiten (oder per **„+“** neu anlegen).
-2. Den kompletten Inhalt von [`vinted-bridge.user.js`](vinted-bridge.user.js) (`v0.7.1`) einfügen und speichern (`Cmd+S`).
+2. Den kompletten Inhalt von [`vinted-bridge.user.js`](vinted-bridge.user.js) (`v0.7.2`) einfügen und speichern (`Cmd+S`).
 3. `https://www.vinted.de/items/new` einmal neu laden — unten rechts zeigt ein grüner Punkt die aktive Verbindung.
 
 ## Automatisches Öffnen und Optionen
@@ -23,6 +23,8 @@ Menücontainer wie `category-list`, die Texte mehrerer Einträge zusammenfassen,
 Für einen **bereits geöffneten Kategoriebaum**: `vinted-draft bridge-exec category Herren`. Im Gegensatz zu `click Herren --exact` löst dieser Rust-Befehl den sichtbaren Eintrag auf eine eindeutige aktuelle Button-/Radio-ID auf. Nach genau einem Klick liest er den DOM erneut. Ein unverändertes Menü oder die bekannte Vinted-Fehlermeldung gilt nicht als Erfolg. Bei bereits sichtbarem Fehler bleibt der Aufruf rein lesend. Er repariert keine serverseitigen Fehler.
 
 Für die spätere Attributauswahl: Farben laut aktuellem Formular höchstens zwei. Material separat als Mehrfachauswahl behandeln; Jev darf nur belegte Materialien aus den angebotenen Optionen vorschlagen (Etikett oder Nutzernotiz). Das tatsächliche Limit aus dem geöffneten Materialfeld prüfen, nicht vom Farbfeld übernehmen.
+
+Ab v0.7.2 erfasst `extractDomSnapshot` zusätzlich sichtbare Bilder in geöffneten Dialogen (`modal_images: [{ src, alt }]`), z. B. für Vinteds „Ratgeber zum Ausmessen“.
 
 ## Diagnose aus Rust, ohne Browser-Klick
 

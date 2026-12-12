@@ -1,53 +1,69 @@
-             ┌──────────────────────┐       ┌────────────────────────────┐   ┌────────────────────────┐    ┌──────────────────────────┐    ┌───────────────────────┐
-             │ Foto - Input - Agent │       │     Rust - vinted-draft    │   │           JEV          │    │  Firefox - Violentmonkey │    │    Vinted - Website   │
-             │    (not impl yet)    │       │                            │   │                        │    │                          │    │         Bridge        │
-             └──────────│───────────┘       └──────────────│─────────────┘   └────────────│───────────┘    └──────────────│───────────┘    └───────────│───────────┘
-                        │                                  │                              │                               │                            │
-                ┌───────────────┐                          │                              │                               │                            │
-                │     Fotos     │───────Pass Foto(s)───────▶                              │                               │                            │
-                └───────────────┘                          │                              │                               │                            │
-                        │                                  ─────────────Fotos────────────▶│                               │                            │
-                        │                                  │                     ┌─────────────────┐                      │                            │
-                        │                                  │                     │ Finde Zollstock │                      │                            │
-                        │                                  │                     └─────────────────┘                      │                            │
-                        │                                  ◀─────Fotos mit Koordinaten─────                               │                            │
-                        │                                  ────────────────────────Trage Foto, Titel, Beschreibung und Preis ein──────────────────────▶│
-                        │                                  │                              │                               │                            │
-                        │                    ┌────────────────────────────┐               │                               │                            │
-                        │                    │ - Ermittle Zollstockstriche│               │                               │                            │
-                        │                    │    - Übersetzte zu Pixel   │               │                               │                            │
-                        │                    │   - Schneide Zollstock ab  │               │                               │                            │
-                        │                    └────────────────────────────┘               │                               │                            │ ◀────┐
-                        │                                  ─────────────────────Frage nach Kategorien───────────────────▶ │                            │   │  │
-                        │                                  │                              │                               │                            │   │  │  repeat bis Endkategorie gefunden
-                        │                                  ◀──────────────────────return Kategorien───────────────────────│                            │   │  ◀───────────────────────────────────
-                        │                                  │                              │                               │                            │   │  │
-                        │                                  ────────Frage Kategorie───────▶│                               │                            │   │  │
-                        │                                  ◀──────return Kategorie────────│                               │                            │ ◀────┘
-                        │                                  ─────────────────────────────────────trage Kategorie ein───────────────────────────────────▶│
-                        │                                  │                              │                               │                            │
-                        │                                  ────────────────────Frage Weitere Inputs ab───────────────────▶│                            │
-                        │                                  │                              │                               │                            │
-                        │                                  ◀────────────────────────returne Inputs─────────────────────────                            │
-                        │                                  │                              │                               │                            │
-                        │          repeat für alle  ┌─────▶│                              │                               │                            │
-                        │          jev-able choices │  │   ─────────Frage Choice ab───────▶                               │                            │
-                        │          ────────────────▶│  │   │                              │                               │                            │
-                        │                           │  │   ◀─────────return choice─────────                               │                            │
-                        │                           │  │   │                              │                               │                            │
-                        │                           └────▶ ──────────────────────────────────────trage choice ein─────────────────────────────────────▶│
-repeat für alle  ┌─────▶│  ┌──────────────────────────────┐│                              │                               │                            │
-Maße             │  │   │◀─│Gib Foto, pixel-cm-übersetzung│─                              │                               │                            │
-────────────────▶│  │   │  │ und was gemessen werden soll ││                              │                               │                            │
-                 │  │   │  └──────────────────────────────┘│                              │                               │                            │
-                 │  │   ─────────────return Maß────────────▶                              │                               │                            │
-                 └────▶ │                                  ────────────────────────────────────────Trage Maß ein───────────────────────────────────────▶
-                        │                                  │                              │                               │                            │
-                        │                                  │                              │                               │                            │
-                        │                                  │                              │                               │                            │
-                        │                                  │                              │                               │                            │
-                        │                                  │                              │                               │                            │
-                        │                                  │                              │                               │                            │
-                        │                                  │                              │                               │                            │
-                        │                                  │                              │                               │                            │
-                        ▼                                  ▼                              ▼                               ▼                            ▼
+       ┌────────────────────────┐      ┌──────────────────────────────┐     ┌──────────────────────┐     ┌────────────────────────────┐     ┌───────────────────────┐
+       │  Foto - Input - Agent  │      │     Rust - vinted-draft      │     │         JEV          │     │   Firefox - Violentmonkey  │     │   Vinted - Website    │
+       │     (not impl yet)     │      │     (HTTP-Bridge :4720)      │     │  (typesafe-ai-sdk)   │     │  (vinted-bridge.user.js)   │     │     (/items/new)      │
+       └───────────┬────────────┘      └──────────────┬───────────────┘     └──────────┬───────────┘     └─────────────┬──────────────┘     └───────────┬───────────┘
+                   │                                  │                                │                               │                                │
+                   │── Fotos (+ opt. Titel/Preis/…) ─▶│                                │                               │                                │
+                   │                                  │                                │                               │                                │
+                   │                                  │───── Übersichtsfoto ──────────▶│                               │                                │
+                   │                                  │                      ┌─────────┴──────────┐                    │                                │
+                   │                                  │                      │ Finde Zollstock &  │                    │                                │
+                   │                                  │                      │ Kleidungsstück-Box │                    │                                │
+                   │                                  │                      └─────────┬──────────┘                    │                                │
+                   │                                  │◀── ruler_box & garment_box ────│                               │                                │
+                   │                                  │                                │                               │                                │
+                   │                   ┌──────────────┴──────────────┐                 │                               │                                │
+                   │                   │ Schneide Zollstock lokal ab │                 │                               │                                │
+                   │                   │ (EXIF-frei, ohne Overwrite) │                 │                               │                                │
+                   │                   └──────────────┬──────────────┘                 │                               │                                │
+                   │                                  │                                │                               │                                │
+                   │                                  │──── Fotos (zugeschnitten) + Titel/Beschreibung/Preis ─────────▶│───── Upload & Input ────────▶│
+                   │                                  │◀─── verifizierte Thumbnails & DOM-Snapshot ────────────────────│◀──── DOM-Status ─────────────│
+                   │                                  │                                │                               │                                │
+                   │                                  │  ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+                   │                                  │  │ LOOP: Kategoriebaum bis Endkategorie bestätigt (Ebene 0 fest "Herren", 0 JEV-Calls)      │   │
+                   │                                  │  │                                                                                          │   │
+                   │                                  │──┼── öffne/lese Live-Optionen (catalog-*) ────────────────────▶│───── lese DOM ──────────────▶│   │
+                   │                                  │◀─┼── aktuelle catalog-* Buttons/Radios ────────────────────────│◀──── Live-Optionen ──────────│   │
+                   │                                  │──┼── ab Ebene 1: Noul + Choice ──▶│                            │                                │   │
+                   │                                  │◀─┼── gewählte Kategorie (≥0.7) ───│                            │                                │   │
+                   │                                  │──┼── klicke catalog-<id> ─────────────────────────────────────▶│───── klicke Element ────────▶│   │
+                   │                                  │◀─┼── prüfe Ebenenwechsel / Endkategorie ───────────────────────│◀──── neuer DOM ──────────────│   │
+                   │                                  │  └──────────────────────────────────────────────────────────────────────────────────────────┘   │
+                   │                                  │                                │                               │                                │
+                   │                                  │  ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+                   │                                  │  │ LOOP: Dynamische Felder (Materialien, Farben, Größe, Marke)                              │   │
+                   │                                  │  │                                                                                          │   │
+                   │                                  │──┼── öffne Dropdown & lese Live-Optionen ─────────────────────▶│───── öffne Dropdown ────────▶│   │
+                   │                                  │◀─┼── echte Checkbox-/Radio-IDs ────────────────────────────────│◀──── Live-Optionen ──────────│   │
+                   │                                  │──┼── Etikett-Scan/Crop + Noul/Choice ──▶│                      │                                │   │
+                   │                                  │◀─┼── bestätigte Auswahl(en) ────────────│                      │                                │   │
+                   │                                  │──┼── klicke/tippe & verifiziere (Auto-Reopen bei Fokusverlust)▶│───── setze & prüfe DOM ─────▶│   │
+                   │                                  │◀─┼── bestätigter Zustand ──────────────────────────────────────│◀──── DOM-Status ─────────────│   │
+                   │                                  │  └──────────────────────────────────────────────────────────────────────────────────────────┘   │
+                   │                                  │                                │                               │                                │
+                   │                                  │──── lese dynamische Maßfelder (measurement-*--input) ─────────▶│───── lese DOM ──────────────▶│
+                   │                                  │◀─── required_fields (je nach Typ, z.B. Schulterweite/Bundweite)│◀──── Live-Felder ────────────│
+                   │                                  │                                │                               │                                │
+                   │◀── { photo, ruler_box, ──────────│                                │                               │                                │
+                   │      required_fields }           │                                │                               │                                │
+                   │    (--measure-cmd, 1x gebündelt) │                                │                               │                                │
+         ┌─────────┴──────────┐                       │                                │                               │                                │
+         │ Lese Zollstock-    │                       │                                │                               │                                │
+         │ striche & genaue   │                       │                                │                               │                                │
+         │ Messpunkte am Foto │                       │                                │                               │                                │
+         └─────────┬──────────┘                       │                                │                               │                                │
+                   │── { ruler_marks, spans } ───────▶│                                │                               │                                │
+                   │                                  │                                │                               │                                │
+                   │                   ┌──────────────┴──────────────┐                 │                               │                                │
+                   │                   │ Berechne px_per_cm & alle   │                 │                               │                                │
+                   │                   │ Maße deterministisch in cm  │                 │                               │                                │
+                   │                   │ (+ opt. Overlay-PNG)        │                 │                               │                                │
+                   │                   └──────────────┬──────────────┘                 │                               │                                │
+                   │                                  │                                │                               │                                │
+                   │                                  │──── trage alle gemessenen Maße (+ opt. Paketgröße) ein ───────▶│───── setze Inputs ──────────▶│
+                   │                                  │◀─── verifizierte Feldwerte (fehlende Maße = Prüfhinweis) ──────│◀──── DOM-Status ─────────────│
+                   │                                  │                                │                               │                                │
+                   │                                  │──── opt. (--save-draft): klicke "Entwurf speichern" ──────────▶│───── speichere Entwurf ─────▶│
+                   │                                  │     (NIEMALS "Hochladen" — Veröffentlichen immer manuell!)     │                                │
+                   ▼                                  ▼                                ▼                               ▼                                ▼

@@ -3,9 +3,12 @@ use std::{
     collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
 };
+use vinted_draft::attributes::{ConditionChooser, ConditionPick, DomOption};
 use vinted_draft::bridge::DomSnapshot;
+use vinted_draft::labels::{BrandSizeReport, LabelMatch};
 use vinted_draft::workflow::{
-    WorkflowBridge, extract_package_sizes, extract_uploaded_photo_count, save_draft_on_bridge,
+    DraftWorkflowRequest, LabelResolver, WorkflowBridge, WorkflowHooks, extract_package_sizes,
+    extract_uploaded_photo_count, run_draft_workflow, save_draft_on_bridge,
     select_package_size_on_bridge, upload_photos_to_bridge,
 };
 
@@ -163,4 +166,149 @@ fn selects_package_size_and_saves_draft_without_ever_touching_publish() {
             .any(|a| a.contains("upload-form-save-button"))
     );
     let _unused: BTreeMap<String, f64> = BTreeMap::new();
+}
+
+#[test]
+fn workflow_resolves_brand_size_labels_and_condition_automatically() {
+    struct FakeLabels {
+        seen_brands: Vec<String>,
+        seen_sizes: Vec<String>,
+    }
+    impl LabelResolver for FakeLabels {
+        fn resolve_labels(
+            &mut self,
+            brand_candidates: &[String],
+            size_options: &[String],
+        ) -> Result<BrandSizeReport, Error> {
+            self.seen_brands = brand_candidates.to_vec();
+            self.seen_sizes = size_options.to_vec();
+            Ok(BrandSizeReport {
+                schema_version: 1,
+                provider: "fake".into(),
+                model: "test".into(),
+                brand: Some(LabelMatch {
+                    label: "COS".into(),
+                    source_photo: "label.jpg".into(),
+                    label_box: [0, 0, 10, 10],
+                    readable_probability: 0.96,
+                    fits_probability: 0.95,
+                    choice_probability: 0.98,
+                }),
+                size: Some(LabelMatch {
+                    label: "M".into(),
+                    source_photo: "neck.jpg".into(),
+                    label_box: [0, 0, 10, 10],
+                    readable_probability: 0.92,
+                    fits_probability: 0.93,
+                    choice_probability: 0.94,
+                }),
+                brand_crop_path: None,
+                size_crop_path: None,
+                warnings: Vec::new(),
+            })
+        }
+    }
+
+    struct FakeCond;
+    impl ConditionChooser for FakeCond {
+        fn choose_condition(
+            &mut self,
+            _options: &[DomOption],
+        ) -> Result<Option<ConditionPick>, Error> {
+            Ok(Some(ConditionPick {
+                target_id: "condition-2".into(),
+                label: "Sehr gut".into(),
+                probability: 0.91,
+            }))
+        }
+    }
+
+    let dom = |buttons: serde_json::Value,
+               fields: serde_json::Value,
+               overlays: serde_json::Value|
+     -> DomSnapshot {
+        serde_json::from_value(json!({
+            "url": "https://www.vinted.de/items/new",
+            "title": "Artikel verkaufen | Vinted",
+            "captured_at": "2026-12-12T16:30:00Z",
+            "buttons": buttons,
+            "fields": fields,
+            "overlays": overlays,
+        }))
+        .unwrap()
+    };
+
+    let brand_open = dom(
+        json!([{"data_testid": "brand-select-dropdown-input", "label": "Wähle eine Marke"}]),
+        json!([{"role": "radio", "id": "brand-55", "label": "COS"}]),
+        json!([{"text": "COS"}]),
+    );
+    let size_open = dom(
+        json!([{"data_testid": "category-size-single-grid-input", "label": "Wähle eine Größe"}]),
+        json!([{"role": "checkbox", "data_testid": "size-group-1-grid-option-2", "label": "M", "checked": "false"}]),
+        json!([{"text": "M"}]),
+    );
+    let size_checked = dom(
+        json!([{"data_testid": "category-size-single-grid-input", "label": "M"}]),
+        json!([{"role": "checkbox", "data_testid": "size-group-1-grid-option-2", "label": "M", "checked": "true"}]),
+        json!([]),
+    );
+    let brand_done = dom(
+        json!([{"data_testid": "brand-select-dropdown-input", "label": "COS"}]),
+        json!([]),
+        json!([]),
+    );
+    let cond_open = dom(
+        json!([{"data_testid": "category-condition-single-list-input", "label": "Wähle einen Zustand"}]),
+        json!([{"role": "radio", "id": "condition-2", "label": "Sehr gut"}]),
+        json!([{"text": "Sehr gut"}]),
+    );
+    let cond_done = dom(
+        json!([{"data_testid": "category-condition-single-list-input", "label": "Sehr gut"}]),
+        json!([]),
+        json!([]),
+    );
+    let idle = dom(json!([]), json!([]), json!([]));
+
+    let mut bridge = FakeWorkflowBridge::new(vec![
+        brand_open.clone(), // collect brand candidates
+        size_open.clone(),  // collect size options
+        idle,               // apply_attributes start
+        brand_open.clone(), // apply_brand open
+        brand_open,         // apply_brand filtered
+        brand_done,         // apply_brand selected
+        size_open,          // apply_size open
+        size_checked,       // apply_size selected
+        cond_open.clone(),  // apply_condition open
+        cond_open,          // apply_condition before click
+        cond_done,          // apply_condition selected
+    ]);
+
+    let mut labels = FakeLabels {
+        seen_brands: Vec::new(),
+        seen_sizes: Vec::new(),
+    };
+    let mut cond = FakeCond;
+    type NoMatFn = fn(
+        &[vinted_draft::materials::MaterialOption],
+    ) -> Result<vinted_draft::materials::MaterialAnalysis, Error>;
+
+    let report = run_draft_workflow::<NoMatFn>(
+        &mut bridge,
+        WorkflowHooks {
+            label_resolver: Some(&mut labels),
+            condition_chooser: Some(&mut cond),
+            ..WorkflowHooks::default()
+        },
+        None,
+        &DraftWorkflowRequest::default(),
+    )
+    .unwrap();
+
+    assert_eq!(labels.seen_brands, vec!["COS"]);
+    assert_eq!(labels.seen_sizes, vec!["M"]);
+    let attr = report.attributes.unwrap();
+    assert_eq!(attr.brand.as_deref(), Some("COS"));
+    assert_eq!(attr.size.as_deref(), Some("M"));
+    assert_eq!(attr.condition.as_deref(), Some("Sehr gut"));
 }

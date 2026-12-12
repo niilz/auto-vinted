@@ -301,7 +301,7 @@ pub fn select_category_tree(
     }
 
     let mut path = Vec::new();
-    let mut steps = Vec::new();
+    let mut steps: Vec<CategoryStepRecord> = Vec::new();
 
     for level in 0..config.max_depth {
         let options = extract_category_options(&current)?;
@@ -343,7 +343,21 @@ pub fn select_category_tree(
             )
         };
 
-        let _ = bridge.click_id(&chosen_opt.id)?;
+        // Radix category popovers can auto-close on window focus loss while Jev
+        // runs. If the click fails and the popover is indeed closed, re-open the
+        // dropdown, replay already-selected levels, and retry the click once.
+        if let Err(err) = bridge.click_id(&chosen_opt.id) {
+            let probe = bridge.inspect("category-tree-recover")?;
+            ensure_no_vinted_error(&probe)?;
+            if !probe.overlays.is_empty() {
+                return Err(err);
+            }
+            let _ = bridge.click_id(CATEGORY_TRIGGER_TESTID)?;
+            for prev in &steps {
+                let _ = bridge.click_id(&prev.id)?;
+            }
+            let _ = bridge.click_id(&chosen_opt.id)?;
+        }
         let after = bridge.inspect(&format!("category-tree-level-{level}"))?;
         verify_category_step(&current, &after, &chosen_opt.label)?;
 

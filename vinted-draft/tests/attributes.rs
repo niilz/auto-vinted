@@ -13,9 +13,9 @@ use std::{
 };
 use typesafe::{Client, RetryPolicy};
 use vinted_draft::attributes::{
-    AttributeBridge, AttributeRequest, ColorChooser, ColorPick, DomOption, JevColorChooser,
-    apply_attributes_to_bridge, extract_brand_options, extract_color_options,
-    extract_condition_options, extract_size_options,
+    AttributeBridge, AttributeRequest, ColorChooser, ColorPick, ConditionChooser, ConditionPick,
+    DomOption, JevColorChooser, JevConditionChooser, apply_attributes_to_bridge,
+    extract_brand_options, extract_color_options, extract_condition_options, extract_size_options,
 };
 use vinted_draft::bridge::DomSnapshot;
 
@@ -71,6 +71,14 @@ struct FakeColorChooser(Vec<ColorPick>);
 
 impl ColorChooser for FakeColorChooser {
     fn choose_colors(&mut self, _options: &[DomOption]) -> Result<Vec<ColorPick>, Error> {
+        Ok(self.0.clone())
+    }
+}
+
+struct FakeConditionChooser(Option<ConditionPick>);
+
+impl ConditionChooser for FakeConditionChooser {
+    fn choose_condition(&mut self, _options: &[DomOption]) -> Result<Option<ConditionPick>, Error> {
         Ok(self.0.clone())
     }
 }
@@ -215,6 +223,7 @@ fn applies_brand_size_condition_and_colors_with_verification_and_leaves_omitted_
     let report = apply_attributes_to_bridge(
         &mut bridge,
         Some(&mut chooser),
+        None,
         &AttributeRequest {
             brand: Some("COS".into()),
             size: None,
@@ -324,4 +333,143 @@ fn jev_color_chooser_picks_primary_color_in_one_call_for_solid_garment() {
     assert_eq!(picks.len(), 1);
     assert_eq!(picks[0].target_id, "filter-grid-option-16");
     assert_eq!(picks[0].label, "Khaki");
+}
+
+#[test]
+fn applies_condition_chooser_with_auto_reopen_after_focus_loss() {
+    let closed_start = dom(
+        json!([
+            {"data_testid": "category-condition-single-list-input", "label": "Wähle einen Zustand"}
+        ]),
+        json!([]),
+        json!([]),
+    );
+    let cond_open = dom(
+        json!([
+            {"data_testid": "category-condition-single-list-input", "label": "Wähle einen Zustand"}
+        ]),
+        json!([
+            {"role": "radio", "id": "condition-6", "label": "Neu, mit Etikett"},
+            {"role": "radio", "id": "condition-2", "label": "Sehr gut"}
+        ]),
+        json!([{"text": "Neu, mit Etikett Sehr gut"}]),
+    );
+    let cond_selected = dom(
+        json!([
+            {"data_testid": "category-condition-single-list-input", "label": "Sehr gut"}
+        ]),
+        json!([]),
+        json!([]),
+    );
+
+    // Simulate Radix popover auto-closing during Jev call, then reopening cleanly.
+    let mut bridge = FakeAttrBridge::new(vec![
+        closed_start.clone(),
+        cond_open.clone(),
+        closed_start,
+        cond_open,
+        cond_selected,
+    ]);
+    let mut cond_chooser = FakeConditionChooser(Some(ConditionPick {
+        target_id: "condition-2".into(),
+        label: "Sehr gut".into(),
+        probability: 0.91,
+    }));
+
+    let report = apply_attributes_to_bridge(
+        &mut bridge,
+        None,
+        Some(&mut cond_chooser),
+        &AttributeRequest::default(),
+    )
+    .unwrap();
+
+    assert_eq!(report.condition.as_deref(), Some("Sehr gut"));
+    assert_eq!(
+        bridge.actions,
+        vec![
+            "click:category-condition-single-list-input",
+            "click:category-condition-single-list-input",
+            "click:condition-2",
+        ]
+    );
+}
+
+#[test]
+fn jev_condition_chooser_selects_visible_condition_in_one_bundled_call() {
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tmp");
+    fs::create_dir_all(&base).unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("attr-jev-cond-")
+        .tempdir_in(base)
+        .unwrap();
+    let photo = dir.path().join("shirt.jpg");
+    RgbImage::from_fn(400, 400, |_, _| Rgb([60, 80, 60]))
+        .save(&photo)
+        .unwrap();
+
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let client = Client::builder()
+        .base_url(format!("http://{}", server.server_addr()))
+        .api_key("offline-only")
+        .retry(RetryPolicy::none())
+        .build_blocking()
+        .unwrap();
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_srv = Arc::clone(&calls);
+
+    let handle = thread::spawn(move || {
+        let mut req = server
+            .recv_timeout(Duration::from_secs(8))
+            .unwrap()
+            .expect("missing SDK request");
+        calls_srv.fetch_add(1, Ordering::SeqCst);
+        let body: Value = serde_json::from_reader(req.as_reader()).unwrap();
+        assert_eq!(body["questions"]["fits"]["type"], "noul");
+        assert_eq!(body["questions"]["condition"]["type"], "choice");
+        let resp = json!({
+            "model": "jev-1.14.0",
+            "usage": {"input_tokens": 20, "output_tokens": 10},
+            "answers": {
+                "fits": {"type": "noul", "noul": 0.90},
+                "condition": {
+                    "type": "choice",
+                    "choice": "Sehr gut",
+                    "probabilities": {"Neu, mit Etikett": 0.03, "Sehr gut": 0.89, "Gut": 0.08},
+                    "confidence": 0.89
+                }
+            }
+        })
+        .to_string();
+        let header = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+        req.respond(tiny_http::Response::from_string(resp).with_header(header))
+            .unwrap();
+    });
+
+    let mut chooser = JevConditionChooser::new(&client, &photo).unwrap();
+    let opts = vec![
+        DomOption {
+            target_id: "condition-6".into(),
+            label: "Neu, mit Etikett".into(),
+            checked: false,
+        },
+        DomOption {
+            target_id: "condition-2".into(),
+            label: "Sehr gut".into(),
+            checked: false,
+        },
+        DomOption {
+            target_id: "condition-3".into(),
+            label: "Gut".into(),
+            checked: false,
+        },
+    ];
+
+    let pick = chooser.choose_condition(&opts).unwrap().unwrap();
+    handle.join().unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(pick.target_id, "condition-2");
+    assert_eq!(pick.label, "Sehr gut");
 }

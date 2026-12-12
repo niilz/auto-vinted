@@ -36,6 +36,13 @@ pub struct ColorPick {
     pub probability: f64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConditionPick {
+    pub target_id: String,
+    pub label: String,
+    pub probability: f64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct AttributeRequest {
     pub brand: Option<String>,
@@ -109,6 +116,81 @@ impl AttributeBridge for LiveAttributeBridge<'_> {
 
 pub trait ColorChooser {
     fn choose_colors(&mut self, options: &[DomOption]) -> Result<Vec<ColorPick>, Error>;
+}
+
+pub trait ConditionChooser {
+    fn choose_condition(&mut self, options: &[DomOption]) -> Result<Option<ConditionPick>, Error>;
+}
+
+/// Jev-backed condition selector: 1 bundled request (`fits` Noul + `condition`
+/// Choice) over Vinted's live condition radio options. Leaves condition open
+/// when uncertain (`< 0.7`) rather than guessing.
+pub struct JevConditionChooser<'a> {
+    client: &'a Client,
+    image: Image,
+}
+
+impl<'a> JevConditionChooser<'a> {
+    pub fn new(client: &'a Client, photo: &Path) -> Result<Self, Error> {
+        let prepared = prepare_upload_jpeg(photo)?;
+        let image = Image::from_bytes(&prepared.jpeg_bytes)?;
+        Ok(Self { client, image })
+    }
+}
+
+impl ConditionChooser for JevConditionChooser<'_> {
+    fn choose_condition(&mut self, options: &[DomOption]) -> Result<Option<ConditionPick>, Error> {
+        if options.is_empty() {
+            return Ok(None);
+        }
+        let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+        let questions = Questions::new()
+            .with(
+                "fits",
+                Noul::new(format!(
+                    "Can the overall visual condition of the garment in `photo` be judged well enough to choose one of these Vinted condition levels: {}?",
+                    labels.join(", ")
+                )),
+            )
+            .with(
+                "condition",
+                Choice::from_labels(
+                    "Which Vinted condition level best describes the visible condition of the garment in `photo`? Only choose 'Neu, mit Etikett' if an attached retail hangtag is clearly visible.",
+                    labels.iter().copied(),
+                ),
+            );
+
+        let response = self
+            .client
+            .system_one(json!({ "photo": "img-cond-01" }), questions)
+            .model(MODEL)
+            .image("img-cond-01", self.image.clone())
+            .retry(typesafe::RetryPolicy::none())
+            .send()
+            .map_err(|err| format!("Jev-Zustand-Anfrage fehlgeschlagen: {err}"))?;
+
+        let fits = response.noul("fits").ok_or("Antwort ohne fits")?.noul;
+        let choice = response
+            .choice("condition")
+            .ok_or("Antwort ohne condition")?;
+        let prob = choice
+            .probabilities
+            .get(&choice.choice)
+            .copied()
+            .unwrap_or(0.0);
+
+        if fits < CONFIRMED_THRESHOLD || prob < CONFIRMED_THRESHOLD {
+            return Ok(None);
+        }
+        let Some(opt) = options.iter().find(|o| o.label == choice.choice) else {
+            return Ok(None);
+        };
+        Ok(Some(ConditionPick {
+            target_id: opt.target_id.clone(),
+            label: opt.label.clone(),
+            probability: prob,
+        }))
+    }
 }
 
 /// Jev-backed color selector: 1 bundled request (`fits` Noul + `primary_color`
@@ -478,11 +560,56 @@ fn apply_colors(
     Ok(applied)
 }
 
-/// Apply requested brand/size/condition and optional Jev-detected colors to the
-/// live Vinted form, verifying every state change and leaving omitted fields open.
+fn apply_condition_with_chooser(
+    bridge: &mut dyn AttributeBridge,
+    chooser: &mut dyn ConditionChooser,
+    warnings: &mut Vec<String>,
+) -> Result<Option<String>, Error> {
+    let _ = bridge.click_id(CONDITION_TRIGGER_TESTID)?;
+    let mut current = bridge.inspect("attr-condition-open")?;
+    ensure_no_vinted_error(&current)?;
+
+    let options = extract_condition_options(&current);
+    if options.is_empty() {
+        return Err("Keine Zustands-Optionen im geöffneten Menü gefunden".into());
+    }
+    let Some(pick) = chooser.choose_condition(&options)? else {
+        warnings.push("Zustandserkennung unsicher; Zustand bleibt offen.".into());
+        if !current.overlays.is_empty() {
+            let _ = bridge.press_key("Escape")?;
+            let _ = bridge.inspect("attr-condition-closed")?;
+        }
+        return Ok(None);
+    };
+
+    // Radix popovers can auto-close on focus loss while Jev runs; re-open if needed.
+    current = bridge.inspect("attr-condition-before-click")?;
+    ensure_no_vinted_error(&current)?;
+    if extract_condition_options(&current).is_empty() {
+        let _ = bridge.click_id(CONDITION_TRIGGER_TESTID)?;
+        current = bridge.inspect("attr-condition-reopened")?;
+        ensure_no_vinted_error(&current)?;
+    }
+
+    let _ = bridge.click_id(&pick.target_id)?;
+    let after = bridge.inspect("attr-condition-selected")?;
+    ensure_no_vinted_error(&after)?;
+    if !trigger_shows(&after, CONDITION_TRIGGER_TESTID, &pick.label) {
+        return Err(format!(
+            "Zustand \"{}\" wurde nach Klick nicht am Feld bestätigt",
+            pick.label
+        )
+        .into());
+    }
+    Ok(Some(pick.label))
+}
+
+/// Apply requested brand/size/condition and optional Jev-detected colors/condition
+/// to the live Vinted form, verifying every state change and leaving omitted fields open.
 pub fn apply_attributes_to_bridge(
     bridge: &mut dyn AttributeBridge,
     color_chooser: Option<&mut dyn ColorChooser>,
+    condition_chooser: Option<&mut dyn ConditionChooser>,
     request: &AttributeRequest,
 ) -> Result<AttributeApplyReport, Error> {
     let initial = bridge.inspect("auto-attributes-start")?;
@@ -505,9 +632,10 @@ pub fn apply_attributes_to_bridge(
             None
         }
     };
-    let condition = match &request.condition {
-        Some(c) => Some(apply_condition(bridge, c)?),
-        None => {
+    let condition = match (&request.condition, condition_chooser) {
+        (Some(c), _) => Some(apply_condition(bridge, c)?),
+        (None, Some(chooser)) => apply_condition_with_chooser(bridge, chooser, &mut warnings)?,
+        (None, None) => {
             skipped.push("Zustand nicht vorgegeben (bleibt offen).".into());
             None
         }

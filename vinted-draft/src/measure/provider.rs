@@ -1,14 +1,18 @@
 //! Late-stage measurement provider invoked ONLY after Vinted's chosen category
 //! reveals which `measurement-*--input` fields are actually needed.
 
-use super::{Measurement, bridge::MeasurementField, render_overlay};
-use crate::analysis::MODEL;
-use crate::images::prepare_upload_jpeg;
+use super::{
+    MeasureInput, Measurement, bridge::MeasurementField, measure_overview, render_overlay,
+};
+use crate::analysis::{Analysis, MODEL};
+use crate::images::{load_oriented, prepare_upload_jpeg};
 use image::DynamicImage;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
+    io::Write,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
 };
 use typesafe::{BoxQuestion, Image, Noul, Questions, blocking::Client, json};
 
@@ -194,6 +198,118 @@ impl MeasurementProvider for JevMeasurementProvider<'_> {
         Ok(ProvidedMeasurements {
             values_cm,
             warnings,
+        })
+    }
+}
+
+/// Garment-agnostic external command `MeasurementProvider` (`--measure-cmd`).
+///
+/// Invoked only AFTER category selection reveals which `measurement-*--input`
+/// fields Vinted actually requires (e.g. `Schulterweite` + `Länge` for tops,
+/// `Bundweite` + `Innenbeinlänge` for trousers, etc.). Sends `{ photo,
+/// image_size, ruler_box, required_fields }` as JSON on `stdin`, parses a
+/// `MeasureInput` (`ruler_marks` + `spans`) from `stdout`, and runs Rust's
+/// deterministic `measure_overview` calibration + optional overlay renderer.
+pub struct CommandMeasurementProvider {
+    command: String,
+    photo: PathBuf,
+    analysis: Option<Analysis>,
+    overlay_out: Option<PathBuf>,
+}
+
+impl CommandMeasurementProvider {
+    pub fn new(
+        command: String,
+        photo: PathBuf,
+        analysis: Option<Analysis>,
+        overlay_out: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            command,
+            photo,
+            analysis,
+            overlay_out,
+        }
+    }
+}
+
+impl MeasurementProvider for CommandMeasurementProvider {
+    fn measure_required(
+        &mut self,
+        required_fields: &[MeasurementField],
+    ) -> Result<ProvidedMeasurements, Error> {
+        if required_fields.is_empty() {
+            return Ok(ProvidedMeasurements::default());
+        }
+
+        let analysis = match &self.analysis {
+            Some(existing) => existing.clone(),
+            None => {
+                let img = load_oriented(&self.photo)?;
+                Analysis {
+                    schema_version: 1,
+                    provider: "external".into(),
+                    model: "external".into(),
+                    image_size: [img.width(), img.height()],
+                    category: None,
+                    subtype: None,
+                    ruler_box: None,
+                    garment_box: None,
+                    warnings: Vec::new(),
+                }
+            }
+        };
+
+        let request_payload = json!({
+            "schema_version": 1,
+            "photo": self.photo.display().to_string(),
+            "image_size": analysis.image_size,
+            "ruler_box": analysis.ruler_box,
+            "required_fields": required_fields,
+        });
+
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg(&self.command)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err| format!("Mess-Kommando konnte nicht gestartet werden: {err}"))?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(serde_json::to_string(&request_payload)?.as_bytes())?;
+        }
+
+        let output = child.wait_with_output()?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "Externes Mess-Kommando fehlgeschlagen ({}): {}",
+                output.status,
+                stderr.trim()
+            )
+            .into());
+        }
+
+        let input: MeasureInput = serde_json::from_slice(&output.stdout).map_err(|err| {
+            format!("Ungültiges MeasureInput-JSON vom externen Mess-Kommando: {err}")
+        })?;
+
+        let report = measure_overview(&self.photo, &analysis, &input, self.overlay_out.as_deref())?;
+        let mut values_cm = BTreeMap::new();
+        for m in &report.measurements {
+            if let Some(cm) = m.value_cm
+                && cm.is_finite()
+                && cm > 0.0
+            {
+                values_cm.insert(m.label.clone(), cm);
+            }
+        }
+
+        Ok(ProvidedMeasurements {
+            values_cm,
+            warnings: report.warnings,
         })
     }
 }

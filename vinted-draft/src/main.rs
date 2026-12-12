@@ -34,7 +34,7 @@ use vinted_draft::measure::{
         apply_measurements_to_bridge, extract_measurement_fields, values_from_measure_report,
     },
     measure_overview,
-    provider::{JevMeasurementProvider, MeasurementProvider},
+    provider::{CommandMeasurementProvider, JevMeasurementProvider, MeasurementProvider},
 };
 use vinted_draft::workflow::{
     DraftWorkflowRequest, LiveWorkflowBridge, run_draft_workflow, save_draft_on_bridge,
@@ -872,6 +872,8 @@ struct CreateArgs {
     timeout: Duration,
     overview_photo: Option<PathBuf>,
     px_per_cm: Option<f64>,
+    measure_cmd: Option<String>,
+    analysis_path: Option<PathBuf>,
     measure_overlay: Option<PathBuf>,
     request: DraftWorkflowRequest,
 }
@@ -881,6 +883,8 @@ fn parse_create_args(args: &[OsString]) -> Result<CreateArgs, Error> {
     let mut timeout_secs = DEFAULT_EXEC_TIMEOUT_SECS;
     let mut overview_photo = None;
     let mut px_per_cm = None;
+    let mut measure_cmd = None;
+    let mut analysis_path = None;
     let mut measure_overlay = None;
     let mut request = DraftWorkflowRequest {
         root_category: DEFAULT_ROOT_CATEGORY.to_owned(),
@@ -902,6 +906,10 @@ fn parse_create_args(args: &[OsString]) -> Result<CreateArgs, Error> {
             Some("--px-per-cm") => {
                 px_per_cm = Some(rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.parse()?);
             }
+            Some("--measure-cmd") => {
+                measure_cmd = Some(rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.to_owned());
+            }
+            Some("--analysis") => analysis_path = Some(PathBuf::from(rest.next().ok_or(USAGE)?)),
             Some("--measure-overlay") => {
                 measure_overlay = Some(PathBuf::from(rest.next().ok_or(USAGE)?));
             }
@@ -955,6 +963,8 @@ fn parse_create_args(args: &[OsString]) -> Result<CreateArgs, Error> {
         timeout: Duration::from_secs(timeout_secs),
         overview_photo,
         px_per_cm,
+        measure_cmd,
+        analysis_path,
         measure_overlay,
         request,
     })
@@ -973,18 +983,38 @@ fn run_create(args: &[OsString]) -> Result<(), Error> {
         let jev_client = build_jev_client()?;
         let mut cat_chooser = JevCategoryChooser::new(&jev_client, photo)?;
         let mut color_chooser = JevColorChooser::new(&jev_client, photo)?;
-        let mut jev_measurer = match parsed.px_per_cm {
-            Some(scale) => Some(JevMeasurementProvider::new(
+        let mut cmd_measurer = match parsed.measure_cmd {
+            Some(cmd) => {
+                let analysis = match &parsed.analysis_path {
+                    Some(p) => Some(serde_json::from_str(&fs::read_to_string(p)?)?),
+                    None => None,
+                };
+                Some(CommandMeasurementProvider::new(
+                    cmd,
+                    photo.to_path_buf(),
+                    analysis,
+                    parsed.measure_overlay.clone(),
+                ))
+            }
+            None => None,
+        };
+        let mut jev_measurer = match (cmd_measurer.is_none(), parsed.px_per_cm) {
+            (true, Some(scale)) => Some(JevMeasurementProvider::new(
                 &jev_client,
                 photo,
                 scale,
                 parsed.measure_overlay,
             )?),
-            None => None,
+            _ => None,
         };
-        let meas_provider: Option<&mut dyn MeasurementProvider> = jev_measurer
-            .as_mut()
-            .map(|p| p as &mut dyn MeasurementProvider);
+        let meas_provider: Option<&mut dyn MeasurementProvider> =
+            if let Some(p) = cmd_measurer.as_mut() {
+                Some(p as &mut dyn MeasurementProvider)
+            } else {
+                jev_measurer
+                    .as_mut()
+                    .map(|p| p as &mut dyn MeasurementProvider)
+            };
         let photos_for_mat = parsed.request.photos.clone();
         let mat_cfg = MaterialOptionsConfig::default();
         run_draft_workflow(

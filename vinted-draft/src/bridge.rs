@@ -253,6 +253,25 @@ impl BridgeServer {
         }
 
         let url = req.url().to_owned();
+        if url == "/commands"
+            || (url.starts_with("/commands/")
+                && !matches!(url.as_str(), "/commands/next" | "/commands/result"))
+        {
+            let run = req
+                .headers()
+                .iter()
+                .find(|h| h.field.equiv("X-Vinted-Run"))
+                .map_or("", |h| h.value.as_str());
+            if !self
+                .queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .accepts_run(run)
+            {
+                respond_json(req, 409, &json!({"error":"wrong_run"}));
+                return;
+            }
+        }
         if matches!(
             url.as_str(),
             "/commands/next" | "/commands/result" | "/dom" | "/plan"
@@ -445,10 +464,18 @@ impl BridgeClient {
         let poll_path = format!("/commands/{id}");
         while Instant::now() < deadline {
             let (poll_status, poll_body) = self.request("GET", &poll_path, None, timeout)?;
-            if poll_status == 200 {
+            if poll_status != 200 {
+                return Err(
+                    format!("Sitzung oder Auftrag nicht mehr aktiv (HTTP {poll_status})").into(),
+                );
+            }
+            {
                 let val: Value = serde_json::from_str(&poll_body)?;
                 if val["status"] == "done" {
                     let outcome: CommandOutcome = serde_json::from_value(val["result"].clone())?;
+                    if outcome.id != id {
+                        return Err("Falsche Auftragskennung".into());
+                    }
                     eprintln!(
                         "{}",
                         json!({"event":"bridge.completed", "command_id":id,"op":op,"ok":outcome.ok,"elapsed_ms":started.elapsed().as_millis()})
@@ -505,8 +532,12 @@ impl BridgeClient {
         } else {
             ""
         };
+        let run = std::env::var("VINTED_RUN_ID").unwrap_or_default();
+        if run.len() > 64 || !run.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return Err("Ungültige Sitzungskennung".into());
+        }
         let raw_req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\n{BRIDGE_MARKER_HEADER}: {BRIDGE_MARKER_VALUE}\r\nX-Vinted-Token: {}\r\nX-Vinted-TTL-Ms: {}\r\nConnection: close\r\n{content_type}Content-Length: {}\r\n\r\n{payload}",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\n{BRIDGE_MARKER_HEADER}: {BRIDGE_MARKER_VALUE}\r\nX-Vinted-Token: {}\r\nX-Vinted-TTL-Ms: {}\r\nX-Vinted-Run: {run}\r\nConnection: close\r\n{content_type}Content-Length: {}\r\n\r\n{payload}",
             self.host_port,
             self.token.header(),
             timeout.as_millis(),

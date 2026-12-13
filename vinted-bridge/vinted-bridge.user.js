@@ -165,7 +165,35 @@
     return cleanText(el.getAttribute("placeholder") || el.textContent);
   }
 
+  // Anonymous controls get a tab-local handle. A replacement DOM node must not
+  // inherit an earlier choice merely because it occupies the same position.
+  const handles = new WeakMap();
+  const visibleControls = new Map();
+  let sequence = 0;
+  function handleFor(el) {
+    if (!handles.has(el)) handles.set(el, `vd-${++sequence}`);
+    const id = handles.get(el);
+    visibleControls.set(id, el);
+    return id;
+  }
+  function resolveHandle(id) {
+    const el = visibleControls.get(id);
+    return el?.isConnected ? el : null;
+  }
+  function selectOption(options, label) {
+    const matches = Array.from(options).filter(
+      (o) =>
+        !o.disabled &&
+        !o.hidden &&
+        !o.parentElement?.disabled &&
+        cleanText(o.textContent) === label,
+    );
+    if (!label || matches.length !== 1)
+      throw new Error("Keine eindeutige aktive Option");
+    return matches[0].value;
+  }
   function extractDomSnapshot(note) {
+    visibleControls.clear();
     const fields = [];
     const seenFields = new Set();
     const controlSelector =
@@ -190,6 +218,7 @@
           : el.value || "";
       const entry = {
         tag,
+        handle: handleFor(el),
         input_type: inputType,
         role: el.getAttribute("role"),
         id: el.getAttribute("id"),
@@ -206,6 +235,7 @@
       };
       if (tag === "select") {
         entry.options = Array.from(el.querySelectorAll("option"))
+          .filter((o) => !o.disabled && !o.hidden && !o.parentElement?.disabled)
           .map((o) => cleanText(o.textContent))
           .filter(Boolean);
       }
@@ -265,6 +295,7 @@
       if (containsDistinctOption) continue;
       seenOpts.add(key);
       openOptions.push({
+        handle: handleFor(el),
         text,
         role: el.getAttribute("role"),
         id: el.getAttribute("id"),
@@ -355,7 +386,8 @@
     if (
       isInSiteChrome(el) ||
       isForbiddenPublishElement(el, target) ||
-      el.closest("a[href],button:not([type])")?.form
+      el.closest("a[href]") ||
+      el.closest("button:not([type])")?.form
     )
       return false;
     const id = el.getAttribute("data-testid") || el.getAttribute("id") || "";
@@ -393,7 +425,7 @@
       !isVisible(el) ||
       isInSiteChrome(el) ||
       !el.matches(
-        'textarea,input:not([type]),input[type="text"],input[type="number"],input[type="search"],input[type="tel"]',
+        'select,textarea,input:not([type]),input[type="text"],input[type="number"],input[type="search"],input[type="tel"]',
       ) ||
       el.disabled ||
       el.readOnly ||
@@ -401,8 +433,11 @@
     )
       throw new Error("Unzulässiges Textfeld");
     el.scrollIntoView({ block: "center", behavior: "instant" });
-    const proto =
-      el.tagName.toLowerCase() === "textarea"
+    const nativeSelect = el.tagName.toLowerCase() === "select";
+    if (nativeSelect) value = selectOption(el.options, value);
+    const proto = nativeSelect
+      ? window.HTMLSelectElement.prototype
+      : el.tagName.toLowerCase() === "textarea"
         ? window.HTMLTextAreaElement.prototype
         : window.HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
@@ -417,6 +452,7 @@
   }
 
   function findTextInput(target) {
+    if (/^vd-\d+$/.test(target)) return resolveHandle(target);
     const byTestId = document.querySelector(
       `[data-testid="${CSS.escape(target)}"]`,
     );
@@ -459,6 +495,10 @@
   }
 
   function findClickableTarget(target, exact) {
+    if (/^vd-\d+$/.test(target)) {
+      const el = resolveHandle(target);
+      return el && isVisible(el) && allowedControl(el, target) ? el : null;
+    }
     if (isForbiddenPublishElement(null, target)) {
       throw new Error("Veröffentlichen ('Hochladen') ist gesperrt.");
     }

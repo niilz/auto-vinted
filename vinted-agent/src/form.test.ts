@@ -1,6 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { formCommand } from "./form.js";
+test("native selects require exact visible options, including anonymous controls", () => {
+  const dom = {
+    fields: [{ handle: "vd-1", tag: "select", options: ["Kurz", "Lang"] }],
+    buttons: [],
+    open_options: [],
+  };
+  assert.deepEqual(formCommand(dom, "vd-1", "Lang"), [
+    "bridge-exec",
+    "text",
+    "vd-1",
+    "Lang",
+  ]);
+  assert.throws(() => formCommand(dom, "vd-1", "Lan"));
+});
 const snapshot = {
   fields: [{ data_testid: "measurement-waist--input" }],
   open_options: [{ id: "cut-23", role: "radio" }],

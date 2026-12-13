@@ -1,0 +1,323 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  defineExtension,
+  defineTool,
+  section,
+  type Extension,
+} from "@earendil-works/pi-durable";
+import { arr, bool, num, obj, opt, str } from "@earendil-works/pi-schema";
+
+export interface CliRunResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+export type VintedCliRunner = (
+  args: readonly string[],
+  cwd: string,
+) => Promise<CliRunResult>;
+
+export interface VintedExtensionOptions {
+  /** Repository root containing `vinted-draft/` and `.agents/skills/`. */
+  repoRoot: string;
+  /** Directory for temporary measure input/report/overlay artifacts (defaults to `<repoRoot>/tmp`). */
+  workDir?: string;
+  /** Path to compiled `vinted-draft` binary (defaults to `<repoRoot>/vinted-draft/target/debug/vinted-draft`). */
+  binaryPath?: string;
+  /** Optional custom CLI runner for deterministic offline tests. */
+  runner?: VintedCliRunner;
+}
+
+function defaultRunner(binaryPath: string): VintedCliRunner {
+  return (args, cwd) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(binaryPath, [...args], {
+        cwd,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString("utf8");
+      });
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+      });
+      child.on("error", reject);
+      child.on("close", (code) => {
+        resolve({ exitCode: code ?? 1, stdout, stderr });
+      });
+    });
+}
+
+function readSkillIfPresent(repoRoot: string, relPath: string): string {
+  const full = path.join(repoRoot, relPath);
+  if (!fs.existsSync(full)) return "";
+  return fs.readFileSync(full, "utf8").trim();
+}
+
+function formatRunOutput(res: CliRunResult): string {
+  if (res.exitCode !== 0) {
+    throw new Error(
+      `vinted-draft exited with ${res.exitCode}: ${res.stderr.trim() || res.stdout.trim()}`,
+    );
+  }
+  return res.stdout.trim() || '{"ok":true}';
+}
+
+/**
+ * Durable `pi-durable` extension exposing typed tools around the pure-Rust
+ * `vinted-draft` CLI and loading the repository's Vinted skills into the
+ * agent's system prompt. Publishing (`Hochladen`) is never exposed.
+ */
+export function createVintedExtension(
+  options: VintedExtensionOptions,
+): Extension {
+  const repoRoot = path.resolve(options.repoRoot);
+  const vintedDraftDir = path.join(repoRoot, "vinted-draft");
+  const workDir = path.resolve(options.workDir ?? path.join(repoRoot, "tmp"));
+  const binaryPath =
+    options.binaryPath ??
+    path.join(vintedDraftDir, "target", "debug", "vinted-draft");
+  const run = options.runner ?? defaultRunner(binaryPath);
+
+  const skillDraft = readSkillIfPresent(
+    repoRoot,
+    ".agents/skills/vinted-draft/SKILL.md",
+  );
+  const skillDesc = readSkillIfPresent(
+    repoRoot,
+    ".agents/skills/vinted-beschreibungen/SKILL.md",
+  );
+
+  const vintedInspect = defineTool({
+    name: "vinted_inspect",
+    description:
+      "Inspect the live Vinted /items/new DOM via the local Firefox bridge (read-only).",
+    parameters: obj({
+      note: opt(
+        str({ description: "Short diagnostic note for the snapshot." }),
+      ),
+    }),
+    replay: "safe",
+    execute: async (args, api) => {
+      const cliArgs = ["bridge-exec", "inspect"];
+      if (args.note) cliArgs.push(args.note);
+      const res = await run(cliArgs, vintedDraftDir);
+      api.output(formatRunOutput(res));
+      return {};
+    },
+  });
+
+  const vintedCreate = defineTool({
+    name: "vinted_create",
+    description:
+      "Run the pure-Rust `vinted-draft create` workflow (auto-crop ruler, upload photos, fill title/description/price, Jev category/materials/labels/condition/colors, and export pure-Rust coordinate-grid PNGs in `pending_measurements`). Never publishes.",
+    parameters: obj({
+      photos: arr(str(), {
+        description:
+          "Ordered list of photo paths (overview photo with folding ruler first, followed by label photos).",
+      }),
+      title: str({ description: "German Vinted listing title." }),
+      description: str({
+        description:
+          "German Vinted listing description following vinted-beschreibungen SKILL.md.",
+      }),
+      price: str({ description: "Listing price in EUR (e.g. '18')." }),
+      root_category: opt(
+        str({ description: "Fixed level-0 category (defaults to 'Herren')." }),
+      ),
+      brand: opt(str()),
+      size: opt(str()),
+      condition: opt(str()),
+      package_size: opt(str()),
+      save_draft: opt(
+        bool({
+          description:
+            "Set true ONLY when the user explicitly asked to save the draft.",
+        }),
+      ),
+    }),
+    execute: async (args, api) => {
+      const cliArgs = ["create"];
+      for (const photo of args.photos) {
+        cliArgs.push("--photo", photo);
+      }
+      cliArgs.push("--root", args.root_category ?? "Herren");
+      cliArgs.push("--title", args.title);
+      cliArgs.push("--description", args.description);
+      cliArgs.push("--price", args.price);
+      if (args.brand) cliArgs.push("--brand", args.brand);
+      if (args.size) cliArgs.push("--size", args.size);
+      if (args.condition) cliArgs.push("--condition", args.condition);
+      if (args.package_size) cliArgs.push("--package-size", args.package_size);
+      if (args.save_draft) cliArgs.push("--save-draft");
+      const res = await run(cliArgs, vintedDraftDir);
+      api.output(formatRunOutput(res));
+      return {};
+    },
+  });
+
+  const vintedMeasureAndFill = defineTool({
+    name: "vinted_measure_and_fill",
+    description:
+      "Convert original-photo pixel coordinates read from the Rust coordinate-grid PNGs (`ruler_marks` + `spans`) deterministically into cm via `vinted-draft measure`, render a verification overlay PNG, and enter all verified measurements into Vinted.",
+    parameters: obj({
+      overview_photo: str({
+        description: "Original uncropped overview photo path with ruler.",
+      }),
+      analysis_path: str({
+        description:
+          "Path to the saved `analysis.json` from `pending_measurements`.",
+      }),
+      ruler_marks: arr(
+        obj({
+          cm: num(),
+          at: arr(num()),
+        }),
+        {
+          description:
+            "Exactly two labeled ruler ticks `[x, y]` in original pixels.",
+        },
+      ),
+      spans: arr(
+        obj({
+          label: str(),
+          from: arr(num()),
+          to: arr(num()),
+        }),
+        {
+          description:
+            "Named start/end pixel pairs matching `required_fields`.",
+        },
+      ),
+    }),
+    execute: async (args, api) => {
+      fs.mkdirSync(workDir, { recursive: true });
+      const stamp = `${process.pid}-${Date.now()}`;
+      const inputPath = path.join(workDir, `agent-measure-input-${stamp}.json`);
+      const reportPath = path.join(
+        workDir,
+        `agent-measure-report-${stamp}.json`,
+      );
+      const overlayPath = path.join(workDir, `agent-overlay-${stamp}.png`);
+
+      const payload = {
+        ruler_marks: args.ruler_marks.map((m) => ({
+          cm: m.cm,
+          at: m.at,
+          space: "pixels",
+        })),
+        spans: args.spans.map((s) => ({
+          label: s.label,
+          from: s.from,
+          to: s.to,
+          space: "pixels",
+        })),
+      };
+      fs.writeFileSync(inputPath, JSON.stringify(payload, null, 2), "utf8");
+
+      const measRes = await run(
+        [
+          "measure",
+          args.overview_photo,
+          args.analysis_path,
+          "--input",
+          inputPath,
+          "--overlay",
+          overlayPath,
+        ],
+        vintedDraftDir,
+      );
+      const measStdout = formatRunOutput(measRes);
+      fs.writeFileSync(reportPath, measStdout, "utf8");
+
+      const fillRes = await run(
+        ["bridge-exec", "auto-measurements", "--report", reportPath],
+        vintedDraftDir,
+      );
+      const fillStdout = formatRunOutput(fillRes);
+
+      api.output(
+        JSON.stringify(
+          {
+            overlay_path: overlayPath,
+            measure_report: JSON.parse(measStdout),
+            applied: JSON.parse(fillStdout),
+          },
+          null,
+          2,
+        ),
+      );
+      return {};
+    },
+  });
+
+  const vintedUpdateAttributes = defineTool({
+    name: "vinted_update_attributes",
+    description:
+      "Apply follow-up attribute values provided by the user (brand, size, condition, package size, or optional save_draft) without restarting the workflow. Never publishes.",
+    parameters: obj({
+      brand: opt(str()),
+      size: opt(str()),
+      condition: opt(str()),
+      package_size: opt(str()),
+      save_draft: opt(bool()),
+    }),
+    execute: async (args, api) => {
+      const results: Record<string, unknown> = {};
+      if (args.brand || args.size || args.condition) {
+        const cliArgs = ["bridge-exec", "auto-attributes"];
+        if (args.brand) cliArgs.push("--brand", args.brand);
+        if (args.size) cliArgs.push("--size", args.size);
+        if (args.condition) cliArgs.push("--condition", args.condition);
+        results.attributes = JSON.parse(
+          formatRunOutput(await run(cliArgs, vintedDraftDir)),
+        );
+      }
+      if (args.package_size) {
+        results.package_size = JSON.parse(
+          formatRunOutput(
+            await run(
+              ["bridge-exec", "package-size", args.package_size],
+              vintedDraftDir,
+            ),
+          ),
+        );
+      }
+      if (args.save_draft) {
+        results.save_draft = JSON.parse(
+          formatRunOutput(
+            await run(["bridge-exec", "save-draft"], vintedDraftDir),
+          ),
+        );
+      }
+      api.output(JSON.stringify(results, null, 2));
+      return {};
+    },
+  });
+
+  const systemParts = [
+    "Du bist der Vinted-Entwurf-Agent auf Basis von `vinted-draft` (Rust) und `pi-durable`.",
+    "Antworte knapp und klar auf Deutsch. Erfinde niemals fehlende Pflichtfelder (Größe, Zustand, Marke, Mängel). Veröffentliche niemals automatisch.",
+    "Nutze `read`, um Fotos und die von Rust erzeugten Gitter-PNGs (`grid-ruler-*.png`, `grid-garment.png`) direkt anzusehen, bevor du Texte schreibst oder Messpunkte abliest.",
+    skillDraft,
+    skillDesc,
+  ].filter(Boolean);
+
+  return defineExtension({
+    name: "vinted-draft",
+    sections: [
+      section("vinted-workflow", () => systemParts.join("\n\n---\n\n")),
+    ],
+    tools: [
+      vintedInspect,
+      vintedCreate,
+      vintedMeasureAndFill,
+      vintedUpdateAttributes,
+    ],
+  });
+}

@@ -16,3 +16,6 @@ tmp/
 
 # Rust build artifacts
 target/
+
+# Node / TypeScript
+node_modules/

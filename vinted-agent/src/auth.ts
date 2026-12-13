@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -41,14 +42,22 @@ export class PiAuthFileCredentialStore implements CredentialStore {
   }
 
   private saveMap(map: AuthFileMap): void {
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    fs.writeFileSync(this.filePath, JSON.stringify(map, null, 2), {
-      mode: 0o600,
-    });
+    fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
+    const tmp = `${this.filePath}.${randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(map, null, 2), {
+        flag: "wx",
+        mode: 0o600,
+        flush: true,
+      });
+      fs.renameSync(tmp, this.filePath);
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
   }
 
   private resolveKey(map: AuthFileMap, providerId: string): string {
-    if (providerId in map) return providerId;
+    if (Object.hasOwn(map, providerId)) return providerId;
     // `pi` stores ChatGPT subscription OAuth under `openai`, while Codex models
     // query `openai-codex`. Fall back transparently when present.
     if (providerId === "openai-codex" && "openai" in map) return "openai";
@@ -73,19 +82,25 @@ export class PiAuthFileCredentialStore implements CredentialStore {
     fn: (current: Credential | undefined) => Promise<Credential | undefined>,
   ): Promise<Credential | undefined> {
     let result: Credential | undefined;
-    this.chain = this.chain.then(async () => {
+    // A failed refresh must not poison later operations. The caller still gets the error.
+    const update = this.chain.then(async () => {
       const map = this.loadMap();
       const key = this.resolveKey(map, providerId);
       const next = await fn(map[key]);
+      // Pi may have refreshed credentials during the asynchronous provider call.
+      const current = this.loadMap();
+      if (JSON.stringify(current[key]) !== JSON.stringify(map[key]))
+        throw new Error("Zugangsdaten zwischenzeitlich geändert");
       if (next === undefined) {
-        delete map[key];
+        delete current[key];
       } else {
-        map[key] = next;
+        current[key] = next;
       }
-      this.saveMap(map);
+      this.saveMap(current);
       result = next;
     });
-    await this.chain;
+    this.chain = update.catch(() => {});
+    await update;
     return result;
   }
 

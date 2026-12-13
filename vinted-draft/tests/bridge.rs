@@ -37,6 +37,9 @@ fn send_http(
     {
         req.push_str(&format!("X-Vinted-Token: {TOKEN}\r\n"));
     }
+    if !extra_headers.iter().any(|(key, _)| *key == "X-Vinted-Tab") {
+        req.push_str("X-Vinted-Tab: tab1\r\n");
+    }
     if body.is_some() {
         req.push_str("Content-Type: application/json\r\n");
     }
@@ -93,6 +96,7 @@ fn temp_out_dir(prefix: &str) -> tempfile::TempDir {
 fn bridge_requires_session_token_and_rejects_foreign_origins() {
     let dir = temp_out_dir("bridge-test-");
     let server = BridgeServer::bind(BridgeConfig {
+        debug_snapshots: true,
         token: TOKEN.parse().unwrap(),
         addr: "127.0.0.1:0".into(),
         plan: sample_plan(),
@@ -197,9 +201,10 @@ fn bridge_requires_session_token_and_rejects_foreign_origins() {
 }
 
 #[test]
-fn command_queue_roundtrips_commands_and_saves_returned_dom_snapshot() {
+fn command_queue_binds_one_tab_and_keeps_snapshots_in_memory() {
     let dir = temp_out_dir("bridge-cmd-");
     let server = BridgeServer::bind(BridgeConfig {
+        debug_snapshots: false,
         token: TOKEN.parse().unwrap(),
         addr: "127.0.0.1:0".into(),
         plan: sample_plan(),
@@ -209,7 +214,7 @@ fn command_queue_roundtrips_commands_and_saves_returned_dom_snapshot() {
     let addr = server.local_addr();
 
     let handle = thread::spawn(move || {
-        for _ in 0..7 {
+        for _ in 0..10 {
             server.serve_one().unwrap();
         }
     });
@@ -221,6 +226,17 @@ fn command_queue_roundtrips_commands_and_saves_returned_dom_snapshot() {
     assert_eq!(status, 204);
     assert!(body.is_empty());
 
+    assert_eq!(
+        send_http(
+            addr,
+            "GET",
+            "/commands/next",
+            &[("X-Vinted-Bridge", "1"), ("X-Vinted-Tab", "other")],
+            None
+        )
+        .0,
+        409
+    );
     // 2. Enqueue a click command -> 202 Accepted
     let enqueue_body = serde_json::to_string(&BrowserCommand::Click {
         target: "catalog-select-dropdown-input".into(),
@@ -233,6 +249,10 @@ fn command_queue_roundtrips_commands_and_saves_returned_dom_snapshot() {
     let cmd_id = enqueued["id"].as_u64().unwrap();
     assert_eq!(enqueued["status"], "pending");
 
+    assert_eq!(
+        send_http(addr, "POST", "/commands", hdr, Some(&enqueue_body)).0,
+        429
+    );
     // 3. Poll command status before execution -> pending
     let (status, body) = send_http(addr, "GET", &format!("/commands/{cmd_id}"), hdr, None);
     assert_eq!(status, 200);
@@ -251,7 +271,7 @@ fn command_queue_roundtrips_commands_and_saves_returned_dom_snapshot() {
     let (status, _) = send_http(addr, "GET", "/commands/next", hdr, None);
     assert_eq!(status, 204);
 
-    // 6. Userscript posts execution result + updated DOM snapshot -> 200 & persisted
+    // 6. A dispatched command may be acknowledged only once.
     let outcome = json!({
         "id": cmd_id,
         "ok": true,
@@ -270,6 +290,10 @@ fn command_queue_roundtrips_commands_and_saves_returned_dom_snapshot() {
     let (status, _) = send_http(addr, "POST", "/commands/result", hdr, Some(&outcome));
     assert_eq!(status, 200);
 
+    assert_eq!(
+        send_http(addr, "POST", "/commands/result", hdr, Some(&outcome)).0,
+        409
+    );
     // 7. Caller polls /commands/{id} -> done with result
     let (status, body) = send_http(addr, "GET", &format!("/commands/{cmd_id}"), hdr, None);
     assert_eq!(status, 200);
@@ -285,12 +309,7 @@ fn command_queue_roundtrips_commands_and_saves_returned_dom_snapshot() {
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert!(
-        saved_files
-            .iter()
-            .any(|name| name.ends_with("-after-catalog-open.json")),
-        "expected snapshot to be saved, found: {saved_files:?}"
-    );
+    assert!(saved_files.is_empty(), "Unexpected files: {saved_files:?}");
 
     handle.join().unwrap();
 }
@@ -299,6 +318,7 @@ fn command_queue_roundtrips_commands_and_saves_returned_dom_snapshot() {
 fn rejects_publish_button_click_commands() {
     let dir = temp_out_dir("bridge-safety-");
     let server = BridgeServer::bind(BridgeConfig {
+        debug_snapshots: false,
         addr: "127.0.0.1:0".into(),
         plan: sample_plan(),
         token: TOKEN.parse().unwrap(),
@@ -344,6 +364,7 @@ fn bridge_client_executes_attach_photo_and_waits_for_outcome() {
 
     let server = Arc::new(
         BridgeServer::bind(BridgeConfig {
+            debug_snapshots: false,
             token: TOKEN.parse().unwrap(),
             addr: "127.0.0.1:0".into(),
             plan: sample_plan(),

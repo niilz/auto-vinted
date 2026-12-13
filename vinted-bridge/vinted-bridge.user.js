@@ -17,6 +17,7 @@
   const DEFAULT_BRIDGE_URL = "http://127.0.0.1:4720";
   // Never store this in page storage or in the panel DOM. Pair only the chosen tab.
   let sessionToken = null;
+  let tabId;
   const PANEL_ID = "vinted-draft-bridge-panel";
   const POLL_ACTIVE_MS = 200;
   const POLL_OFFLINE_MS = 2000;
@@ -47,6 +48,7 @@
         headers: {
           "X-Vinted-Bridge": "1",
           "X-Vinted-Token": sessionToken,
+          "X-Vinted-Tab": (tabId ??= crypto.randomUUID()),
           ...(bodyObj ? { "Content-Type": "application/json" } : {}),
         },
         data: bodyObj ? JSON.stringify(bodyObj) : undefined,

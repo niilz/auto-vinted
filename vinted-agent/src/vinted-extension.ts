@@ -225,7 +225,7 @@ export function createVintedExtension(
   const vintedField = defineTool({
     name: "vinted_form_field",
     description:
-      "Fill a live category-specific field by exact ID and value; omit value to open the field or choose a visible option by ID. Inspect the returned snapshot for new options.",
+      "Fill a live category-specific field by exact data_testid, id or handle and value. For a native select, use the exact option label as value. Omit value to open a dropdown or choose a visible option by ID or handle. Inspect the returned snapshot for new options.",
     parameters: obj({ target: str(), value: opt(str()) }),
     execute: async ({ target, value }, api) => {
       const { snapshot } = JSON.parse(

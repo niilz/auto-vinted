@@ -1,5 +1,7 @@
 interface Control {
   id?: string;
+  handle?: string;
+  options?: string[];
   data_testid?: string;
   name?: string;
   role?: string;
@@ -20,7 +22,7 @@ export function formCommand(
   value?: string,
 ): string[] {
   const matches = (el: Control) =>
-    el.data_testid === target || el.id === target;
+    el.data_testid === target || el.id === target || el.handle === target;
   if (
     !/^[a-zA-Z0-9_:-]{1,160}$/.test(target) ||
     target.startsWith("upload-form-")
@@ -28,6 +30,8 @@ export function formCommand(
     throw new Error("Unzulässiges Feld");
   const field = dom.fields.find(matches);
   if (value !== undefined) {
+    if (field?.tag === "select" && !field.options?.includes(value))
+      throw new Error("Unbekannte Auswahl");
     if (
       field &&
       !["password", "hidden", "submit", "button", "file"].includes(

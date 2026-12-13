@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createOAuthModels } from "./auth.js";
+import { Review } from "./review.js";
 import { createVintedExtension } from "./vinted-extension.js";
 
 interface CliOptions {
@@ -74,7 +75,9 @@ async function main(): Promise<void> {
   const context = BACKGROUND_CONTEXT;
 
   const models = createOAuthModels();
+  const review = new Review(opts.price);
   const vintedExt = createVintedExtension({
+    review,
     photos: opts.photos,
     repoRoot,
     onProgress: (msg) => logStep(`  ${msg}`),
@@ -104,58 +107,12 @@ async function main(): Promise<void> {
   // Human-readable workflow progress wired to pi-durable's `pi.live` document.
   const toolLabels: Record<string, string> = {
     vinted_read_photo: "👀 Agent schaut Fotos / Koordinatengitter an...",
+    vinted_form_field: "Kategorieabhängiges Feld prüfen…",
     vinted_inspect: "🔍 Prüfe Vinted-Formular...",
     vinted_create:
       "⚙️ Starte Vinted-Workflow (Zollstock-Crop, Upload, Kategorie, Materialien, Farben, Paketgröße)...",
     vinted_measure_and_fill: "📏 Berechne & trage Maße deterministisch ein...",
     vinted_update_attributes: "✏️ Ergänze offene Pflichtfelder im Formular...",
-  };
-  const summarizeBash = (cmd: string): string => {
-    const clean = cmd.replace(/\s+/g, " ").trim();
-    if (clean.includes("auto-materials"))
-      return "💻 Shell: Materialien per Bridge setzen...";
-    if (clean.includes("auto-category"))
-      return "💻 Shell: Kategorie per Bridge wählen...";
-    if (clean.includes("auto-attributes"))
-      return "💻 Shell: Attribute (Marke/Größe/Zustand/Farbe) setzen...";
-    if (clean.includes("auto-measurements"))
-      return "💻 Shell: Maße ins Formular eintragen...";
-    if (clean.includes("bridge-exec inspect"))
-      return "💻 Shell: Aktuellen Formularstand auslesen...";
-    if (clean.includes("bridge-exec text"))
-      return "💻 Shell: Textfeld im Formular nachbessern...";
-    if (clean.includes("bridge-exec click"))
-      return "💻 Shell: Element im Formular anklicken...";
-    if (clean.includes("vinted-draft grid"))
-      return "💻 Shell: Koordinatengitter neu erzeugen...";
-    const short = clean.length > 72 ? `${clean.slice(0, 69)}...` : clean;
-    return `💻 Shell: ${short}`;
-  };
-  const findToolArgs = (
-    entries: unknown[],
-    callId: string,
-  ): Record<string, unknown> | undefined => {
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const entry = entries[i] as {
-        model?: Array<{
-          role?: string;
-          content?: Array<{
-            type?: string;
-            id?: string;
-            arguments?: Record<string, unknown>;
-          }>;
-        }>;
-      };
-      for (const msg of entry?.model ?? []) {
-        if (msg.role !== "assistant") continue;
-        for (const block of msg.content ?? []) {
-          if (block.type === "toolCall" && block.id === callId) {
-            return block.arguments;
-          }
-        }
-      }
-    }
-    return undefined;
   };
   const seenToolStates = new Map<string, string>();
   let lastGenKey = "";
@@ -183,16 +140,7 @@ async function main(): Promise<void> {
       if (prev === tool.status) continue;
       seenToolStates.set(tool.callId, tool.status);
       if (tool.status === "running") {
-        if (tool.name === "bash") {
-          const args = findToolArgs(
-            (call.value.entries as unknown[]) ?? [],
-            tool.callId,
-          );
-          const cmd = typeof args?.command === "string" ? args.command : "";
-          logStep(cmd ? summarizeBash(cmd) : "💻 Shell-Schritt läuft...");
-        } else {
-          logStep(toolLabels[tool.name] ?? `⚙️ Schritt: ${tool.name}...`);
-        }
+        logStep(toolLabels[tool.name] ?? "Formular prüfen…");
       }
     }
   });
@@ -214,8 +162,11 @@ async function main(): Promise<void> {
         .map((b) => b.text)
         .join("\n");
       console.log(`\n${texts}\n`);
+      if (review.notice()) console.log(review.notice());
     } else {
-      console.error(`\n[Agent-Status] ${JSON.stringify(settled)}\n`);
+      console.error(
+        `\n[Agent-Status] ${settled.status} – Formular manuell prüfen.\n`,
+      );
     }
     const usage = await harness.usage(context);
     console.log(`[Usage] ${JSON.stringify(usage.models)}`);

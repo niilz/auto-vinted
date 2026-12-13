@@ -55,6 +55,22 @@ test("PiAuthFileCredentialStore reads and aliases openai OAuth from auth.json", 
     // `openai-codex` seamlessly falls back to `openai` OAuth stored by `pi`.
     const aliased = await store.read("openai-codex");
     assert.equal(aliased?.type, "oauth");
+    await assert.rejects(
+      store.modify("openai", async () => {
+        throw new Error("refresh failed");
+      }),
+    );
+    await store.modify("openai", async (current) => current);
+    if (process.platform !== "win32")
+      assert.equal(fs.statSync(authFile).mode & 0o777, 0o600);
+    await assert.rejects(
+      store.modify("openai", async (current) => {
+        fs.writeFileSync(authFile, "{}");
+        return current;
+      }),
+      /geändert/,
+    );
+    assert.deepEqual(JSON.parse(fs.readFileSync(authFile, "utf8")), {});
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

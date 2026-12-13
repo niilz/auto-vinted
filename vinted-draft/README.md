@@ -20,11 +20,11 @@ Für Live-Jev-Aufrufe wird `TYPESAFE_API_KEY` (oder `JEV_API_KEY`) in `.env` ode
 ## Standard-Workflow (End-to-End mit Firefox-Bridge)
 
 ### 1. Lokale Bridge starten
-In einem Terminal (auch aus dem Devcontainer heraus mit freigegebenem Port `4720`):
+In einem Terminal (oder einfach `./scripts/start-bridge.sh` vom Repo-Stamm):
 
 ```sh
 cd vinted-draft
-cargo run -- bridge --plan ../tmp/cos-fill-plan.json --addr [::]:4720 --out-dir ../tmp/vinted-dom
+cargo run -- bridge --addr [::]:4720 --out-dir ../tmp/vinted-dom
 ```
 
 Im macOS-Firefox muss [`../vinted-bridge/vinted-bridge.user.js`](../vinted-bridge/vinted-bridge.user.js) (`v0.7.2`) in Violentmonkey aktiv und `https://www.vinted.de/items/new` geöffnet sein.

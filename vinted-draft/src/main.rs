@@ -45,7 +45,7 @@ use vinted_draft::workflow::{
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | create --photo PFAD... [--overview PFAD] [--root Herren] [--title ...] [--description ...] [--price ...] [--brand ...] [--size ...] [--condition ...] [--measurements-report PFAD.json] [--measure NAME=CM...] [--package-size NAME] [--save-draft] [--url http://127.0.0.1:4720] | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge --plan PLAN.json [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category | auto-materials | auto-attributes | auto-labels | auto-measurements | package-size NAME | save-draft | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
+const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | grid FOTO ANALYSIS.json --out-dir PFAD | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | create --photo PFAD... [--overview PFAD] [--root Herren] [--title ...] [--description ...] [--price ...] [--brand ...] [--size ...] [--condition ...] [--measurements-report PFAD.json] [--measure NAME=CM...] [--package-size NAME] [--save-draft] [--url http://127.0.0.1:4720] | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge [--plan PLAN.json] [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category | auto-materials | auto-attributes | auto-labels | auto-measurements | package-size NAME | save-draft | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
 const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 15;
 
 struct MeasureArgs {
@@ -78,7 +78,7 @@ struct GuiFillArgs {
 }
 
 struct BridgeArgs {
-    plan_path: PathBuf,
+    plan_path: Option<PathBuf>,
     addr: String,
     out_dir: PathBuf,
 }
@@ -224,7 +224,7 @@ fn parse_bridge_args(args: &[OsString]) -> Result<BridgeArgs, Error> {
     }
 
     Ok(BridgeArgs {
-        plan_path: plan_path.ok_or(USAGE)?,
+        plan_path,
         addr,
         out_dir,
     })
@@ -329,7 +329,14 @@ fn run_gui_fill(args: &[OsString]) -> Result<(), Error> {
 
 fn run_bridge(args: &[OsString]) -> Result<(), Error> {
     let parsed = parse_bridge_args(args)?;
-    let plan: DraftPlan = serde_json::from_str(&fs::read_to_string(&parsed.plan_path)?)?;
+    let plan: DraftPlan = match &parsed.plan_path {
+        Some(path) => serde_json::from_str(&fs::read_to_string(path)?)?,
+        None => DraftPlan {
+            browser: None,
+            max_scrolls: None,
+            actions: Vec::new(),
+        },
+    };
     let server = BridgeServer::bind(BridgeConfig {
         addr: parsed.addr,
         plan,

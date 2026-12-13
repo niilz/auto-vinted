@@ -1,0 +1,304 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxToolCall,
+} from "@earendil-works/pi-ai/providers/faux";
+import {
+  AssistantEntry,
+  createRegistry,
+  Harness,
+  MemoryStorage,
+} from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { PiAuthFileCredentialStore } from "./auth.js";
+import {
+  createVintedExtension,
+  type VintedCliRunner,
+} from "./vinted-extension.js";
+
+test("PiAuthFileCredentialStore reads and aliases openai OAuth from auth.json", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-auth-test-"));
+  try {
+    const authFile = path.join(dir, "auth.json");
+    fs.writeFileSync(
+      authFile,
+      JSON.stringify({
+        openai: {
+          type: "oauth",
+          access: "test-access",
+          refresh: "test-refresh",
+          expires: Date.now() + 60_000,
+        },
+      }),
+    );
+
+    const store = new PiAuthFileCredentialStore(authFile);
+    const direct = await store.read("openai");
+    assert.equal(direct?.type, "oauth");
+    // `openai-codex` seamlessly falls back to `openai` OAuth stored by `pi`.
+    const aliased = await store.read("openai-codex");
+    assert.equal(aliased?.type, "oauth");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("durable harness orchestrates vinted_create and vinted_measure_and_fill with SQLite persistence", async () => {
+  const context = BACKGROUND_CONTEXT;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vinted-agent-test-"));
+  const dbPath = path.join(dir, "session.sqlite");
+  const invoked: string[][] = [];
+
+  const fakeRunner: VintedCliRunner = async (args) => {
+    invoked.push([...args]);
+    if (args[0] === "create") {
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          photos_uploaded: 2,
+          text_fields_filled: ["Titel", "Beschreibung", "Preis"],
+          pending_measurements: {
+            overview_photo: "../tmp/cos.jpg",
+            analysis_path: "../tmp/analysis.json",
+            required_fields: [
+              {
+                target_id: "measurement-width--input",
+                key: "width",
+                display_name: "Schulterweite",
+                current_value: null,
+              },
+            ],
+            grid_images: [
+              {
+                role: "garment",
+                path: "../tmp/grid-garment.png",
+                crop_box: [0, 0, 1000, 800],
+                major_step_px: 100,
+              },
+            ],
+          },
+          warnings: ["Kein eindeutiges Größen-Etikett auf den Fotos erkannt."],
+        }),
+        stderr: "",
+      };
+    }
+    if (args[0] === "measure") {
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          px_per_cm: 27.72,
+          measurements: [{ label: "Schulterweite", value_cm: 42.2 }],
+          warnings: [],
+        }),
+        stderr: "",
+      };
+    }
+    if (args[0] === "bridge-exec" && args[1] === "auto-measurements") {
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          filled: [
+            {
+              target_id: "measurement-width--input",
+              display_name: "Schulterweite",
+              entered_value: "42",
+            },
+          ],
+          missing: [],
+          warnings: [],
+        }),
+        stderr: "",
+      };
+    }
+    return {
+      exitCode: 1,
+      stdout: "",
+      stderr: `unexpected cmd: ${args.join(" ")}`,
+    };
+  };
+
+  try {
+    const models = createModels();
+    const faux = fauxProvider({
+      provider: "faux-vinted",
+      models: [{ id: "faux-vision", input: ["text", "image"] }],
+    });
+    models.setProvider(faux.provider);
+    faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("vinted_create", {
+            photos: ["../tmp/cos.jpg", "../tmp/label.jpg"],
+            title: "COS Herren Langarmshirt in Dunkelgrün",
+            description: "✅ Material: 96 % Baumwolle, 4 % Elasthan",
+            price: "18",
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage(
+        [
+          fauxToolCall("vinted_measure_and_fill", {
+            overview_photo: "../tmp/cos.jpg",
+            analysis_path: "../tmp/analysis.json",
+            ruler_marks: [
+              { cm: 10, at: [1440, 534] },
+              { cm: 60, at: [2826, 512] },
+            ],
+            spans: [
+              { label: "Schulterweite", from: [1415, 895], to: [2585, 920] },
+            ],
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage([
+        fauxText(
+          "Entwurf ist fertig (Schulterweite 42 cm eingetragen). Bitte noch Größe und Zustand angeben.",
+        ),
+      ]),
+    ]);
+
+    const ext = createVintedExtension({
+      repoRoot: path.resolve(process.cwd(), ".."),
+      workDir: dir,
+      runner: fakeRunner,
+    });
+    const registry = createRegistry();
+    registry.install(ext);
+
+    const storage = await openNodeSqliteStorage(dbPath);
+    const harness = await Harness.open(storage, { models, registry }, context);
+    const root = await harness.root(context, {
+      agent: {
+        model: { provider: "faux-vinted", modelId: "faux-vision" },
+        extensions: [ext],
+      },
+    });
+
+    const sub = await root.submit(
+      { type: "input", content: "Erstelle einen Entwurf für meine Fotos." },
+      context,
+    );
+    const settled = await sub.wait(context);
+    assert.equal(settled.status, "done");
+    assert.equal(settled.type, "input");
+
+    const answer = await root.commit(
+      (tx) => tx.entry(AssistantEntry, settled.answer),
+      context,
+    );
+    const textBlock = (answer?.model ?? [])
+      .flatMap((msg) => (msg.role === "assistant" ? msg.content : []))
+      .find((b) => b.type === "text");
+    assert.ok(textBlock && textBlock.type === "text");
+    assert.match(textBlock.text, /Schulterweite 42 cm/);
+
+    // Verify exact Rust CLI invocations (create -> measure -> auto-measurements).
+    assert.equal(invoked.length, 3);
+    assert.equal(invoked[0][0], "create");
+    assert.ok(invoked[0].includes("--root"));
+    assert.ok(!invoked[0].includes("--save-draft"));
+    assert.equal(invoked[1][0], "measure");
+    assert.deepEqual(invoked[2].slice(0, 2), [
+      "bridge-exec",
+      "auto-measurements",
+    ]);
+
+    const usage = await harness.usage(context);
+    assert.ok(usage.models["faux-vinted/faux-vision"]);
+    await harness.close(context);
+
+    // Reopen SQLite storage to verify durable transcript survives restart.
+    const storage2 = await openNodeSqliteStorage(dbPath);
+    const harness2 = await Harness.open(
+      storage2,
+      { models, registry },
+      context,
+    );
+    const root2 = await harness2.root(context);
+    const restored = await root2.commit(
+      (tx) => tx.entry(AssistantEntry, settled.answer),
+      context,
+    );
+    assert.ok(restored, "durable assistant entry must persist across reopen");
+    await harness2.close(context);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("vinted_update_attributes never exposes publish button", async () => {
+  const context = BACKGROUND_CONTEXT;
+  const invoked: string[][] = [];
+  const fakeRunner: VintedCliRunner = async (args) => {
+    invoked.push([...args]);
+    return { exitCode: 0, stdout: '{"ok":true}', stderr: "" };
+  };
+
+  const models = createModels();
+  const faux = fauxProvider({
+    provider: "faux-attr",
+    models: [{ id: "faux-1", input: ["text"] }],
+  });
+  models.setProvider(faux.provider);
+  faux.setResponses([
+    fauxAssistantMessage(
+      [
+        fauxToolCall("vinted_update_attributes", {
+          size: "M",
+          condition: "Sehr gut",
+          package_size: "Mittel",
+        }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage([
+      fauxText("Größe M, Zustand Sehr gut und Paketgröße Mittel gesetzt."),
+    ]),
+  ]);
+
+  const ext = createVintedExtension({
+    repoRoot: path.resolve(process.cwd(), ".."),
+    runner: fakeRunner,
+  });
+  const registry = createRegistry();
+  registry.install(ext);
+
+  const harness = await Harness.open(
+    new MemoryStorage(),
+    { models, registry },
+    context,
+  );
+  const root = await harness.root(context, {
+    agent: {
+      model: { provider: "faux-attr", modelId: "faux-1" },
+      extensions: [ext],
+    },
+  });
+  const sub = await root.submit(
+    { type: "input", content: "Größe M, Zustand Sehr gut, Paket Mittel" },
+    context,
+  );
+  const settled = await sub.wait(context);
+  assert.equal(settled.status, "done");
+  assert.equal(invoked.length, 2);
+  assert.deepEqual(invoked[0], [
+    "bridge-exec",
+    "auto-attributes",
+    "--size",
+    "M",
+    "--condition",
+    "Sehr gut",
+  ]);
+  assert.deepEqual(invoked[1], ["bridge-exec", "package-size", "Mittel"]);
+  await harness.close(context);
+});

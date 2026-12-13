@@ -9,7 +9,7 @@ Nutze diesen Skill, wenn der Nutzer Kleidungsfotos (Übersichtsfoto mit Zollstoc
 
 ## 1. Voraussetzungen prüfen
 - Fotos liegen lokal vor (z. B. unter `tmp/`). Das Übersichtsfoto mit Zollstock steht an erster Stelle.
-- Die lokale Bridge läuft (`vinted-draft bridge --plan ../tmp/cos-fill-plan.json --addr [::]:4720 --out-dir ../tmp/vinted-dom`) und im Firefox ist `https://www.vinted.de/items/new` frisch geladen (`bridge-exec inspect` meldet `photos: 0`).
+- Die lokale Bridge läuft (`./scripts/start-bridge.sh` auf `[::]:4720`) und im Firefox ist `https://www.vinted.de/items/new` frisch geladen (`bridge-exec inspect` meldet `photos: 0`).
 - **Harte Sicherheitsregel:** Niemals `Hochladen` (`upload-form-save-button`) anklicken und niemals ungefragt die Seite neu laden.
 
 ## 2. Titel, Beschreibung und Preis vorbereiten

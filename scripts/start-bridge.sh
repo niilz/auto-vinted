@@ -2,11 +2,11 @@
 set -euo pipefail
 
 # Start the local Firefox DOM bridge for any garment (no static --plan needed).
-# Override bind address via BRIDGE_ADDR (default: [::]:4720 for devcontainer port-forwarding).
+# Forward the loopback port privately from the devcontainer to the host.
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$REPO_ROOT/vinted-draft/target/debug/vinted-draft"
-ADDR="${BRIDGE_ADDR:-[::]:4720}"
+ADDR="${BRIDGE_ADDR:-127.0.0.1:4720}"
 OUT_DIR="$REPO_ROOT/tmp/vinted-dom"
 
 if [[ ! -x "$BIN" ]]; then

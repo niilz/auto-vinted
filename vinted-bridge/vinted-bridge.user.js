@@ -1,12 +1,12 @@
 // ==UserScript==
 // @name         Vinted Draft Local Bridge
 // @namespace    https://local.auto-vinted
-// @version      0.7.3
+// @version      1.0.0
 // @description  Autonomously executes local vinted-draft DOM commands (photos, text, category & dropdown clicks) on /items/new. Never publishes.
 // @match        https://www.vinted.de/items/new*
 // @grant        GM_xmlhttpRequest
-// @grant        GM_getValue
-// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
+// @noframes
 // @connect      127.0.0.1
 // @connect      localhost
 // ==/UserScript==
@@ -15,7 +15,8 @@
   "use strict";
 
   const DEFAULT_BRIDGE_URL = "http://127.0.0.1:4720";
-  const STORAGE_URL_KEY = "vinted_bridge_url";
+  // Never store this in page storage or in the panel DOM. Pair only the chosen tab.
+  let sessionToken = null;
   const PANEL_ID = "vinted-draft-bridge-panel";
   const POLL_ACTIVE_MS = 200;
   const POLL_OFFLINE_MS = 2000;
@@ -34,16 +35,18 @@
   }
 
   function bridgeRequest(method, path, bodyObj) {
-    const baseUrl = GM_getValue(STORAGE_URL_KEY, DEFAULT_BRIDGE_URL).replace(
-      /\/+$/,
-      "",
-    );
+    const baseUrl = DEFAULT_BRIDGE_URL;
+    if (!sessionToken || !onDraftPage())
+      return Promise.reject(new Error("Bitte im Violentmonkey-Menü koppeln."));
     return new Promise((resolve, reject) => {
       GM_xmlhttpRequest({
         method,
         url: `${baseUrl}${path}`,
+        anonymous: true,
+        redirect: "error",
         headers: {
           "X-Vinted-Bridge": "1",
+          "X-Vinted-Token": sessionToken,
           ...(bodyObj ? { "Content-Type": "application/json" } : {}),
         },
         data: bodyObj ? JSON.stringify(bodyObj) : undefined,
@@ -797,8 +800,20 @@
     capture();
   }
 
+  function onDraftPage() {
+    return (
+      window.location.origin === "https://www.vinted.de" &&
+      window.location.pathname === "/items/new"
+    );
+  }
   function mountPanel() {
-    if (document.getElementById(PANEL_ID)) return;
+    if (!onDraftPage() || document.getElementById(PANEL_ID)) return;
+    GM_registerMenuCommand("Entwurfs-Bridge koppeln", () => {
+      const token = window
+        .prompt("Lokalen Sitzungsschlüssel aus bridge.token einfügen")
+        ?.trim();
+      sessionToken = /^[0-9a-f]{64}$/.test(token ?? "") ? token : null;
+    });
 
     const panel = document.createElement("div");
     panel.id = PANEL_ID;
@@ -824,7 +839,7 @@
           <span id="vd-dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#64748b;"></span>
           <span>vinted-draft Auto-Bridge</span>
         </span>
-        <span style="font-size:10px;color:#94a3b8;">v0.7.1 · kein Publish</span>
+        <span style="font-size:10px;color:#94a3b8;">v1.0 · nur ausfüllen</span>
       </div>
       <div id="vd-status" style="color:#cbd5e1;font-size:11px;line-height:1.35;word-break:break-word;">Verbinde automatisch mit 127.0.0.1:4720…</div>
     `;

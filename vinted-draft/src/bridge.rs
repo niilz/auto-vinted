@@ -12,7 +12,9 @@
 //! - Publishing actions (`upload-form-save-button`, `"Hochladen"`, `"Veröffentlichen"`)
 //!   are rejected at validation time with `422` so the bridge can never publish an item.
 
+mod auth;
 use crate::gui_fill::DraftPlan;
+pub use auth::SessionToken;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,7 +22,7 @@ use std::{
     collections::{BTreeSet, VecDeque},
     fs::{self, File},
     io::{Read, Write},
-    net::{SocketAddr, TcpStream, ToSocketAddrs},
+    net::{SocketAddr, TcpStream},
     path::{Path, PathBuf},
     sync::Mutex,
     thread,
@@ -47,8 +49,8 @@ const FORBIDDEN_PUBLISH_TARGETS: &[&str] = &[
     "veroeffentlichen",
 ];
 
-#[derive(Debug, Clone)]
 pub struct BridgeConfig {
+    pub token: SessionToken,
     pub addr: String,
     pub plan: DraftPlan,
     pub out_dir: PathBuf,
@@ -193,7 +195,7 @@ pub struct BridgeServer {
 impl BridgeServer {
     pub fn bind(config: BridgeConfig) -> Result<Self, Error> {
         fs::create_dir_all(&config.out_dir)?;
-        let server = Server::http(&config.addr)
+        let server = Server::http(auth::local_addr(&config.addr)?)
             .map_err(|err| format!("Bridge konnte nicht auf {} starten: {err}", config.addr))?;
         let local_addr = server
             .server_addr()
@@ -205,6 +207,10 @@ impl BridgeServer {
             config,
             queue: Mutex::new(CommandQueue::new()),
         })
+    }
+
+    pub fn install_token(&self) -> Result<PathBuf, Error> {
+        self.config.token.install()
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -236,7 +242,7 @@ impl BridgeServer {
     }
 
     fn handle_request(&self, req: Request) {
-        if !is_allowed_bridge_request(&req) {
+        if !is_allowed_bridge_request(&req, &self.config.token) {
             respond_json(req, 403, &json!({"error": "forbidden"}));
             return;
         }
@@ -363,18 +369,15 @@ impl BridgeServer {
 /// Synchronous local client used by `vinted-draft bridge-exec` to drive the open
 /// Vinted browser tab through the running `BridgeServer`.
 pub struct BridgeClient {
-    host_port: String,
+    host_port: SocketAddr,
+    token: SessionToken,
 }
 
 impl BridgeClient {
-    pub fn new(base_url: impl Into<String>) -> Self {
-        let raw = base_url.into();
-        let trimmed = raw
-            .trim()
-            .trim_start_matches("http://")
-            .trim_end_matches('/')
-            .to_owned();
-        Self { host_port: trimmed }
+    pub fn new(base_url: impl AsRef<str>, token: SessionToken) -> Result<Self, Error> {
+        let raw = base_url.as_ref().trim_end_matches('/');
+        let host_port = auth::local_addr(raw.strip_prefix("http://").unwrap_or(raw))?;
+        Ok(Self { host_port, token })
     }
 
     pub fn exec(&self, cmd: &BrowserCommand, timeout: Duration) -> Result<CommandOutcome, Error> {
@@ -453,12 +456,7 @@ impl BridgeClient {
         path: &str,
         body: Option<&str>,
     ) -> Result<(u16, String), Error> {
-        let addr = self
-            .host_port
-            .to_socket_addrs()?
-            .next()
-            .ok_or("Konnte Bridge-Adresse nicht auflösen")?;
-        let mut stream = TcpStream::connect_timeout(&addr, CLIENT_SOCKET_TIMEOUT)?;
+        let mut stream = TcpStream::connect_timeout(&self.host_port, CLIENT_SOCKET_TIMEOUT)?;
         stream.set_read_timeout(Some(CLIENT_SOCKET_TIMEOUT))?;
         stream.set_write_timeout(Some(CLIENT_SOCKET_TIMEOUT))?;
 
@@ -469,14 +467,21 @@ impl BridgeClient {
             ""
         };
         let raw_req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\n{BRIDGE_MARKER_HEADER}: {BRIDGE_MARKER_VALUE}\r\nConnection: close\r\n{content_type}Content-Length: {}\r\n\r\n{payload}",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\n{BRIDGE_MARKER_HEADER}: {BRIDGE_MARKER_VALUE}\r\nX-Vinted-Token: {}\r\nConnection: close\r\n{content_type}Content-Length: {}\r\n\r\n{payload}",
             self.host_port,
+            self.token.header(),
             payload.len()
         );
         stream.write_all(raw_req.as_bytes())?;
 
         let mut raw_resp = String::new();
-        stream.read_to_string(&mut raw_resp)?;
+        const MAX_RESPONSE: u64 = 4 * 1024 * 1024;
+        stream
+            .take(MAX_RESPONSE + 1)
+            .read_to_string(&mut raw_resp)?;
+        if raw_resp.len() as u64 > MAX_RESPONSE {
+            return Err("Bridge-Antwort zu groß".into());
+        }
         let (head, resp_body) = raw_resp
             .split_once("\r\n\r\n")
             .ok_or("Ungültige HTTP-Antwort von lokaler Bridge")?;
@@ -490,7 +495,14 @@ impl BridgeClient {
     }
 }
 
-fn is_allowed_bridge_request(req: &Request) -> bool {
+fn is_allowed_bridge_request(req: &Request, token: &SessionToken) -> bool {
+    let mut keys = req
+        .headers()
+        .iter()
+        .filter(|h| h.field.equiv("X-Vinted-Token"));
+    if !keys.next().is_some_and(|h| token.matches(h.value.as_str())) || keys.next().is_some() {
+        return false;
+    }
     if req.method() == &Method::Options {
         return false;
     }

@@ -8,6 +8,7 @@ import {
   type Extension,
 } from "@earendil-works/pi-durable";
 import { PhotoRegistry } from "./photos.js";
+import { formCommand } from "./form.js";
 import { arr, num, obj, opt, str } from "@earendil-works/pi-schema";
 
 export interface CliRunResult {
@@ -167,6 +168,23 @@ export function createVintedExtension(
     },
   });
 
+  const vintedField = defineTool({
+    name: "vinted_form_field",
+    description:
+      "Fill a live category-specific field by exact ID and value; omit value to open the field or choose a visible option by ID. Inspect the returned snapshot for new options.",
+    parameters: obj({ target: str(), value: opt(str()) }),
+    execute: async ({ target, value }, api) => {
+      const { snapshot } = JSON.parse(
+        formatRunOutput(await run(["bridge-exec", "inspect"], vintedDraftDir)),
+      );
+      api.output(
+        formatRunOutput(
+          await run(formCommand(snapshot, target, value), vintedDraftDir),
+        ),
+      );
+      return {};
+    },
+  });
   const vintedCreate = defineTool({
     name: "vinted_create",
     description:
@@ -384,6 +402,7 @@ export function createVintedExtension(
     tools: [
       readPhoto,
       vintedInspect,
+      vintedField,
       vintedCreate,
       vintedMeasureAndFill,
       vintedUpdateAttributes,

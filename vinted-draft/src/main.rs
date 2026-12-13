@@ -41,13 +41,12 @@ use vinted_draft::measure::{
 };
 use vinted_draft::workflow::{
     DraftWorkflowRequest, GridExportContext, JevPackageSizeChooser, LabelResolver,
-    LiveWorkflowBridge, WorkflowHooks, run_draft_workflow, save_draft_on_bridge,
-    select_package_size_on_bridge,
+    LiveWorkflowBridge, WorkflowHooks, run_draft_workflow, select_package_size_on_bridge,
 };
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | grid FOTO ANALYSIS.json --out-dir PFAD | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | create --photo PFAD... [--overview PFAD] [--root Herren] [--title ...] [--description ...] [--price ...] [--brand ...] [--size ...] [--condition ...] [--measurements-report PFAD.json] [--measure NAME=CM...] [--package-size NAME] [--save-draft] [--url http://127.0.0.1:4720] | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge [--plan PLAN.json] [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category | auto-materials | auto-attributes | auto-labels | auto-measurements | package-size NAME | save-draft | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
+const USAGE: &str = "Aufruf: vinted-draft check-config | analyze FOTO | crop FOTO ANALYSIS.json --out PFAD.jpg | grid FOTO ANALYSIS.json --out-dir PFAD | measure FOTO ANALYSIS.json --input INPUT.json [--overlay PFAD] | materials --dom SNAPSHOT.json [--max-select N] [--crop-out PFAD.jpg] FOTO... | create --photo PFAD... [--overview PFAD] [--root Herren] [--title ...] [--description ...] [--price ...] [--brand ...] [--size ...] [--condition ...] [--measurements-report PFAD.json] [--measure NAME=CM...] [--package-size NAME] [--url http://127.0.0.1:4720] | gui-probe ... | gui-fill --plan PLAN.json [--dry-run] | bridge [--plan PLAN.json] [--addr 127.0.0.1:4720] [--out-dir PFAD] | bridge-exec [--url http://127.0.0.1:4720] (auto-category | auto-materials | auto-attributes | auto-labels | auto-measurements | package-size NAME | category NAME | fill | inspect [NOTE] | click ZIEL [--exact] | text ZIEL WERT | key TASTE | photo PFAD)";
 const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 15;
 
 struct MeasureArgs {
@@ -409,7 +408,6 @@ enum ExecAction {
         overrides: BTreeMap<String, f64>,
     },
     PackageSize(String),
-    SaveDraft,
 }
 
 fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction), Error> {
@@ -571,7 +569,6 @@ fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction)
         "package-size" if tail.len() == 1 => {
             ExecAction::PackageSize(tail[0].to_str().ok_or(USAGE)?.to_owned())
         }
-        "save-draft" if tail.is_empty() => ExecAction::SaveDraft,
         "category" if tail.len() == 1 => {
             ExecAction::Category(tail[0].to_str().ok_or(USAGE)?.to_owned())
         }
@@ -692,23 +689,13 @@ fn run_bridge_exec(args: &[OsString]) -> Result<(), Error> {
         );
         return Ok(());
     }
-    if matches!(action, ExecAction::SaveDraft) {
-        let mut live = LiveWorkflowBridge::new(&client, timeout);
-        save_draft_on_bridge(&mut live)?;
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({ "draft_saved": true }))?
-        );
-        return Ok(());
-    }
     let outcome = match action {
         ExecAction::AutoCategory { .. }
         | ExecAction::AutoMaterials { .. }
         | ExecAction::AutoAttributes { .. }
         | ExecAction::AutoLabels { .. }
         | ExecAction::AutoMeasurements { .. }
-        | ExecAction::PackageSize(_)
-        | ExecAction::SaveDraft => unreachable!(),
+        | ExecAction::PackageSize(_) => unreachable!(),
         ExecAction::Command(cmd) => client.exec(&cmd, timeout)?,
         ExecAction::Photo(path) => client.attach_photo_file(&path, timeout)?,
         ExecAction::Category(label) => {
@@ -936,7 +923,6 @@ fn parse_create_args(args: &[OsString]) -> Result<CreateArgs, Error> {
     let mut rest = args[1..].iter();
     while let Some(flag) = rest.next() {
         match flag.to_str() {
-            Some("--save-draft") => request.save_draft = true,
             Some("--url") => url = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.to_owned(),
             Some("--timeout-secs") => {
                 timeout_secs = rest.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?.parse()?;

@@ -9,7 +9,7 @@ use vinted_draft::labels::{BrandSizeReport, LabelMatch};
 use vinted_draft::workflow::{
     DraftWorkflowRequest, GridExportContext, JevPackageSizeChooser, LabelResolver,
     PackageSizeChooser, PackageSizeOption, PackageSizePick, WorkflowBridge, WorkflowHooks,
-    extract_package_sizes, extract_uploaded_photo_count, run_draft_workflow, save_draft_on_bridge,
+    extract_package_sizes, extract_uploaded_photo_count, run_draft_workflow,
     select_package_size_on_bridge, upload_photos_to_bridge,
 };
 
@@ -136,7 +136,7 @@ fn upload_photos_verifies_thumbnail_count_increments_and_fails_if_missing() {
 }
 
 #[test]
-fn selects_package_size_and_saves_draft_without_ever_touching_publish() {
+fn selects_package_size_without_touching_save_or_publish() {
     let before = snap_with_buttons(
         "https://www.vinted.de/items/new",
         json!([
@@ -152,14 +152,7 @@ fn selects_package_size_and_saves_draft_without_ever_touching_publish() {
     let chosen = select_package_size_on_bridge(&mut bridge, "Mittel").unwrap();
     assert_eq!(chosen, "Mittel");
 
-    save_draft_on_bridge(&mut bridge).unwrap();
-    assert_eq!(
-        bridge.actions,
-        vec![
-            "click:2-package-size--cell",
-            "click:upload-form-save-draft-button"
-        ]
-    );
+    assert_eq!(bridge.actions, vec!["click:2-package-size--cell"]);
     assert!(
         !bridge
             .actions

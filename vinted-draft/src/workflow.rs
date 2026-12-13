@@ -36,7 +36,6 @@ use typesafe::{Choice, Image, Noul, Questions, blocking::Client, json};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
-pub const SAVE_DRAFT_BUTTON_TESTID: &str = "upload-form-save-draft-button";
 const PACKAGE_SIZE_INFO_LINK_TEXT: &str = "Infos zu Größen und Entschädigungen";
 const PACKAGE_SIZE_CONFIRMED_THRESHOLD: f64 = 0.7;
 const TITLE_TESTID: &str = "title--input";
@@ -174,9 +173,6 @@ pub struct DraftWorkflowRequest {
     pub condition: Option<String>,
     pub measurements: BTreeMap<String, f64>,
     pub package_size: Option<String>,
-    /// Explicitly opt in to clicking `Entwurf speichern` (`upload-form-save-draft-button`).
-    /// Publishing (`upload-form-save-button` / `Hochladen`) is never supported.
-    pub save_draft: bool,
 }
 
 /// Context used by `run_draft_workflow` to render pure-Rust coordinate-grid
@@ -462,24 +458,6 @@ pub fn select_package_size_on_bridge(
     let after = bridge.inspect("workflow-package-size-after")?;
     ensure_no_vinted_error(&after)?;
     Ok(chosen.label)
-}
-
-/// Click Vinted's `Entwurf speichern` button (`upload-form-save-draft-button`).
-/// Never touches `upload-form-save-button` (`Hochladen`).
-pub fn save_draft_on_bridge(bridge: &mut dyn WorkflowBridge) -> Result<(), Error> {
-    let before = bridge.inspect("workflow-save-draft-start")?;
-    ensure_no_vinted_error(&before)?;
-    let has_draft_btn = before
-        .buttons
-        .iter()
-        .any(|b| b["data_testid"] == SAVE_DRAFT_BUTTON_TESTID);
-    if !has_draft_btn {
-        return Err(
-            "Button 'Entwurf speichern' (upload-form-save-draft-button) nicht sichtbar.".into(),
-        );
-    }
-    let _ = bridge.click_id(SAVE_DRAFT_BUTTON_TESTID)?;
-    Ok(())
 }
 
 /// Pluggable brand/size label detector invoked with live Vinted dropdown candidates.
@@ -774,13 +752,6 @@ where
         None
     };
 
-    let draft_saved = if request.save_draft {
-        save_draft_on_bridge(bridge)?;
-        true
-    } else {
-        false
-    };
-
     Ok(DraftWorkflowReport {
         photos_uploaded,
         text_fields_filled,
@@ -790,7 +761,8 @@ where
         measurements,
         pending_measurements,
         package_size,
-        draft_saved,
+        // Kept for older JSON consumers. Only the human can save in Firefox.
+        draft_saved: false,
         warnings,
     })
 }

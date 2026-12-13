@@ -8,6 +8,7 @@ function harness(actions, missing = false) {
   const writes = [];
   const source = fs.readFileSync(__dirname + "/vinted-bridge.user.js", "utf8");
   const injection = `
+    onDraftPage=()=>true;
     bridgeRequest = async () => ({actions: fixture});
     findTextInput = target => missing ? null : ({target});
     setReactInputValue = (el, value) => writes.push([el.target, value]);

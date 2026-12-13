@@ -1,0 +1,182 @@
+use super::*;
+use clap::{Args, Parser, Subcommand};
+use vinted_draft::values::{MeasurementArg, Price};
+
+#[derive(Parser)]
+#[command(
+    version,
+    about = "Fotos verarbeiten und das Vinted-Formular zur manuellen Prüfung ausfüllen"
+)]
+pub(super) enum Cli {
+    CheckConfig,
+    Analyze {
+        photo: PathBuf,
+    },
+    Preview {
+        photo: PathBuf,
+    },
+    Grid {
+        photo: PathBuf,
+        analysis: PathBuf,
+        #[arg(long)]
+        out_dir: PathBuf,
+    },
+    Crop {
+        photo: PathBuf,
+        analysis: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    Measure(MeasureArgs),
+    Materials(MaterialsArgs),
+    Bridge(BridgeArgs),
+    BridgeExec {
+        #[command(flatten)]
+        connection: Connection,
+        #[command(subcommand)]
+        action: Action,
+    },
+    Create(Box<Create>),
+}
+#[derive(Args)]
+pub(super) struct MeasureArgs {
+    pub photo: PathBuf,
+    pub analysis_path: PathBuf,
+    #[arg(long = "input")]
+    pub input_path: PathBuf,
+    #[arg(long)]
+    pub overlay: Option<PathBuf>,
+}
+#[derive(Args)]
+pub(super) struct MaterialsArgs {
+    #[arg(long = "dom")]
+    pub dom_path: PathBuf,
+    #[arg(long = "max-select")]
+    pub max_selections: Option<usize>,
+    #[arg(long)]
+    pub crop_out: Option<PathBuf>,
+    #[arg(required = true)]
+    pub photos: Vec<PathBuf>,
+}
+#[derive(Args)]
+pub(super) struct BridgeArgs {
+    #[arg(long)]
+    pub debug_snapshots: bool,
+    #[arg(long = "plan")]
+    pub plan_path: Option<PathBuf>,
+    #[arg(long,default_value=DEFAULT_BRIDGE_ADDR)]
+    pub addr: String,
+    #[arg(long, default_value = "../tmp/vinted-dom")]
+    pub out_dir: PathBuf,
+}
+#[derive(Args)]
+pub(super) struct Connection {
+    #[arg(long, default_value = "http://127.0.0.1:4720")]
+    pub url: String,
+    #[arg(long,default_value_t=15,value_parser=clap::value_parser!(u64).range(1..=60))]
+    pub timeout_secs: u64,
+}
+#[derive(Args)]
+pub(super) struct Create {
+    #[command(flatten)]
+    pub connection: Connection,
+    #[arg(long = "photo")]
+    pub photos: Vec<PathBuf>,
+    #[arg(long)]
+    pub overview: Option<PathBuf>,
+    #[arg(long)]
+    pub px_per_cm: Option<f64>,
+    #[arg(long)]
+    pub analysis: Option<PathBuf>,
+    #[arg(long)]
+    pub measure_overlay: Option<PathBuf>,
+    #[arg(long,default_value=DEFAULT_ROOT_CATEGORY)]
+    pub root: String,
+    #[arg(long)]
+    pub title: Option<String>,
+    #[arg(long)]
+    pub description: Option<String>,
+    #[arg(long)]
+    pub price: Option<Price>,
+    #[arg(long)]
+    pub brand: Option<String>,
+    #[arg(long)]
+    pub size: Option<String>,
+    #[arg(long)]
+    pub condition: Option<String>,
+    #[arg(long)]
+    pub package_size: Option<String>,
+    #[arg(long)]
+    pub measurements_report: Option<PathBuf>,
+    #[arg(long)]
+    pub measure: Vec<MeasurementArg>,
+}
+#[derive(Subcommand)]
+pub(super) enum Action {
+    Inspect {
+        note: Option<String>,
+    },
+    Fill,
+    Click {
+        target: String,
+        #[arg(long)]
+        exact: bool,
+    },
+    Text {
+        target: String,
+        value: String,
+    },
+    Key {
+        key: String,
+    },
+    Photo {
+        path: PathBuf,
+    },
+    Category {
+        label: String,
+    },
+    PackageSize {
+        label: String,
+    },
+    AutoCategory {
+        photo: PathBuf,
+        #[arg(long,default_value=DEFAULT_ROOT_CATEGORY)]
+        root: String,
+    },
+    AutoMaterials {
+        #[arg(required = true)]
+        photos: Vec<PathBuf>,
+        #[arg(long = "max-select")]
+        max_selections: Option<usize>,
+        #[arg(long)]
+        crop_out: Option<PathBuf>,
+    },
+    AutoAttributes {
+        #[arg(long)]
+        photo: Option<PathBuf>,
+        #[arg(long)]
+        brand: Option<String>,
+        #[arg(long)]
+        size: Option<String>,
+        #[arg(long)]
+        condition: Option<String>,
+    },
+    AutoLabels {
+        #[arg(required = true)]
+        photos: Vec<PathBuf>,
+        #[arg(long, value_delimiter = ',')]
+        brand_candidates: Vec<String>,
+        #[arg(long)]
+        brand_crop_out: Option<PathBuf>,
+        #[arg(long)]
+        size_crop_out: Option<PathBuf>,
+    },
+    AutoMeasurements {
+        #[arg(long)]
+        inspect_only: bool,
+        #[arg(long)]
+        report: Option<PathBuf>,
+        #[arg(long,required_unless_present_any=["inspect_only","report"])]
+        set: Vec<MeasurementArg>,
+    },
+}

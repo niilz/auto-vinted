@@ -10,6 +10,30 @@ const MAX_UPLOAD_EDGE_PX: u32 = 1568;
 const UPLOAD_JPEG_QUALITY: u8 = 88;
 const LISTING_CROP_JPEG_QUALITY: u8 = 90;
 
+/// Category, colour, condition and packaging all use the same garment image.
+/// Keep only its encoded asset alive across questions, not the full-resolution frame.
+#[derive(Clone)]
+pub struct JevPhoto<'a> {
+    pub(crate) client: &'a typesafe::blocking::Client,
+    image: std::sync::Arc<typesafe::Image>,
+}
+impl<'a> JevPhoto<'a> {
+    pub fn new(
+        client: &'a typesafe::blocking::Client,
+        photo: &Path,
+    ) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        let prepared = prepare_upload_jpeg(photo)?;
+        Ok(Self {
+            client,
+            image: typesafe::Image::from_bytes(prepared.jpeg_bytes)?.into(),
+        })
+    }
+    // The SDK takes ownership of an asset per request.
+    pub(crate) fn asset(&self) -> typesafe::Image {
+        self.image.as_ref().clone()
+    }
+}
+
 pub(crate) struct PreparedUpload {
     pub oriented: DynamicImage,
     pub original_size: [u32; 2],

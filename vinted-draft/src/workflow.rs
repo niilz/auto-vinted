@@ -13,7 +13,6 @@ use crate::category_tree::{
     CategoryBridge, CategoryChooser, CategorySelectionReport, CategoryTreeConfig,
     select_category_tree,
 };
-use crate::images::prepare_upload_jpeg;
 use crate::labels::BrandSizeReport;
 use crate::materials::{
     MaterialAnalysis, MaterialApplyReport, MaterialBridge, MaterialOption,
@@ -32,7 +31,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use typesafe::{Choice, Image, Noul, Questions, blocking::Client, json};
+use typesafe::{Choice, Noul, Questions, json};
 
 use crate::session::{DraftSession, DraftState};
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -80,18 +79,7 @@ pub trait PackageSizeChooser {
 
 /// Jev-backed package-size selector: 1 bundled request (`fits` Noul +
 /// `package_size` Choice) over Vinted's live package-size options.
-pub struct JevPackageSizeChooser<'a> {
-    client: &'a Client,
-    image: Image,
-}
-
-impl<'a> JevPackageSizeChooser<'a> {
-    pub fn new(client: &'a Client, photo: &Path) -> Result<Self, Error> {
-        let prepared = prepare_upload_jpeg(photo)?;
-        let image = Image::from_bytes(&prepared.jpeg_bytes)?;
-        Ok(Self { client, image })
-    }
-}
+pub use crate::images::JevPhoto as JevPackageSizeChooser;
 
 impl PackageSizeChooser for JevPackageSizeChooser<'_> {
     fn choose_package_size(
@@ -143,7 +131,7 @@ impl PackageSizeChooser for JevPackageSizeChooser<'_> {
             .client
             .system_one(json!({ "photo": "img-pkg-01" }), questions)
             .model(MODEL)
-            .image("img-pkg-01", self.image.clone())
+            .image("img-pkg-01", self.asset())
             .retry(typesafe::RetryPolicy::none())
             .send()
             .map_err(|err| format!("Jev-Paketgrößen-Anfrage fehlgeschlagen: {err}"))?;

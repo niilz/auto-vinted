@@ -117,6 +117,31 @@ fn probe(group: &str, fit: f64, ruler: f64, refine: bool) -> Value {
 }
 
 #[test]
+fn provider_body_is_not_exposed_in_errors() {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let client = typesafe::Client::builder()
+        .base_url(format!("http://{}", server.server_addr()))
+        .api_key("test-only")
+        .build_blocking()
+        .unwrap();
+    let handle = std::thread::spawn(move || {
+        let request = server.recv().unwrap();
+        request
+            .respond(
+                tiny_http::Response::from_string("sensitive-provider-body").with_status_code(403),
+            )
+            .unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("overview.jpg");
+    image::RgbImage::new(300, 300).save(&photo).unwrap();
+    let err = analyze(&client, &photo).unwrap_err();
+    handle.join().unwrap();
+    assert!(err.to_string().contains("403"));
+    assert!(!err.to_string().contains("sensitive-provider-body"));
+}
+
+#[test]
 fn absent_ruler_and_uncertain_category_suppress_forced_answers() {
     let v = probe("Hose", 0.4, 0.03, false);
     assert!(v["category"].is_null());

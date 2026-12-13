@@ -5,6 +5,7 @@
 use crate::analysis::MODEL;
 use crate::bridge::DomSnapshot;
 use crate::images::{load_oriented, prepare_upload_jpeg};
+use crate::usage::SendOnce;
 use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -227,9 +228,7 @@ fn scan_photos_for_label(
             .system_one(json!({ "photo": "img-scan-01" }), questions)
             .model(MODEL)
             .image("img-scan-01", image)
-            .retry(typesafe::RetryPolicy::none())
-            .send()
-            .map_err(|err| format!("Jev-Anfrage fehlgeschlagen: {err}"))?;
+            .send_once("material_label")?;
         let prob = response
             .noul("label_present")
             .ok_or("Antwort ohne label_present")?
@@ -357,9 +356,7 @@ fn eval_material_chunk(
         .system_one(json!({ "photo": "img-label-01" }), questions)
         .model(MODEL)
         .image("img-label-01", image)
-        .retry(typesafe::RetryPolicy::none())
-        .send()
-        .map_err(|err| format!("Jev-Material-Anfrage fehlgeschlagen: {err}"))?;
+        .send_once("materials")?;
 
     let readable_prob = if include_readable {
         Some(

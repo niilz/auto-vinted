@@ -10,6 +10,7 @@
 
 use crate::analysis::MODEL;
 use crate::images::{load_oriented, prepare_upload_jpeg};
+use crate::usage::SendOnce;
 use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -227,9 +228,7 @@ fn scan_photos_for_tags(
             .system_one(json!({ "photo": "img-tag-scan-01" }), questions)
             .model(MODEL)
             .image("img-tag-scan-01", image)
-            .retry(typesafe::RetryPolicy::none())
-            .send()
-            .map_err(|err| format!("Jev-Etikett-Scan fehlgeschlagen: {err}"))?;
+            .send_once("label_scan")?;
 
         update_best(
             &mut best_brand,
@@ -348,9 +347,7 @@ fn resolve_tag(
         .system_one(json!({ "photo": "img-tag-crop-01" }), questions)
         .model(MODEL)
         .image("img-tag-crop-01", image)
-        .retry(typesafe::RetryPolicy::none())
-        .send()
-        .map_err(|err| format!("Jev-{}-Anfrage fehlgeschlagen: {err}", kind.german_name()))?;
+        .send_once(kind.german_name())?;
 
     let read_p = response
         .noul(&read_key)

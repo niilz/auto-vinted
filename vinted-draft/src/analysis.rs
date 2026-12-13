@@ -1,6 +1,7 @@
 //! One overview photo in, reusable observations out. No browser actions or measurements.
 use crate::classification::{Decision, Warning, classify};
 use crate::images::prepare_upload_jpeg;
+use crate::usage::SendOnce;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use typesafe::{
@@ -115,13 +116,7 @@ pub fn analyze(client: &Client, photo: &Path) -> Result<Analysis, Error> {
             .system_one(json!({"photo":"img-overview-01"}), questions)
             .model(MODEL)
             .image("img-overview-01", image.clone())
-            .retry(typesafe::RetryPolicy::none())
-            .send()
-            // Some SDK errors include request/response data. Keep photo bytes and secrets out of logs.
-            .map_err(|err| match err.status() {
-                Some(status) => format!("Jev-Anfrage fehlgeschlagen (HTTP {status})"),
-                None => "Jev-Anfrage fehlgeschlagen (Verbindung oder Antwortformat prüfen)".into(),
-            })?;
+            .send_once("overview")?;
         if first {
             ruler_box = localized(&response, "ruler", image_size, &mut warnings)?;
             garment_box = localized(&response, "garment", image_size, &mut warnings)?;

@@ -5,6 +5,7 @@
 use crate::analysis::MODEL;
 use crate::bridge::DomSnapshot;
 use crate::category::verify_category_step;
+use crate::usage::SendOnce;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use typesafe::{Choice, Noul, Questions, json};
@@ -121,9 +122,7 @@ impl CategoryChooser for JevCategoryChooser<'_> {
             .system_one(json!({ "photo": "img-cat-01" }), questions)
             .model(MODEL)
             .image("img-cat-01", self.asset())
-            .retry(typesafe::RetryPolicy::none())
-            .send()
-            .map_err(|err| format!("Jev-Kategorie-Anfrage fehlgeschlagen: {err}"))?;
+            .send_once("category")?;
 
         let fits = response.noul("fits").ok_or("Antwort ohne fits")?.noul;
         let choice = response.choice("category").ok_or("Antwort ohne category")?;

@@ -12,7 +12,7 @@ use std::{
 use vinted_draft::bridge::{
     BridgeClient, BridgeConfig, BridgeServer, BrowserCommand, CommandOutcome,
 };
-use vinted_draft::gui_fill::{DraftPlan, FieldAction};
+use vinted_draft::bridge::{DraftPlan, FieldAction};
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 fn send_http(

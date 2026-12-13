@@ -4,8 +4,7 @@ use image::{
 };
 use std::fs::File;
 use vinted_draft::analysis::Analysis;
-use vinted_draft::geometry::Detection;
-use vinted_draft::images::{crop_from_analysis, replay_crop};
+use vinted_draft::images::crop_from_analysis;
 
 fn exif_rotate90_with_marker() -> Vec<u8> {
     // Minimal little-endian TIFF/EXIF block: ImageDescription ("private-marker") + Orientation=6 (Rotate90).
@@ -28,29 +27,6 @@ fn exif_rotate90_with_marker() -> Vec<u8> {
     exif.extend_from_slice(&0u32.to_le_bytes());
     exif.extend_from_slice(b"private-marker\0");
     exif
-}
-
-#[test]
-fn removes_top_rows_and_preserves_source_and_existing_output() {
-    let dir = tempfile::Builder::new()
-        .prefix("crop-test-")
-        .tempdir_in(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tmp"))
-        .unwrap();
-    let source = dir.path().join("sample.ppm");
-    let out = dir.path().join("crop.png");
-    let pixels = b"P3\n3 2\n255\n255 0 0 255 0 0 255 0 0\n0 255 0 0 255 0 0 255 0\n";
-    std::fs::write(&source, pixels).unwrap();
-    let detection = Detection {
-        ruler: [0, 0, 3, 1],
-        garment: [0, 1, 3, 2],
-        marks: [(0, 0, 0.), (2, 0, 1.)],
-    };
-    replay_crop(&source, &out, detection).unwrap();
-    let cropped = ImageReader::open(&out).unwrap().decode().unwrap().to_rgb8();
-    assert_eq!(cropped.dimensions(), (3, 1));
-    assert_eq!(cropped.as_raw(), &[0, 255, 0].repeat(3));
-    assert!(replay_crop(&source, &out, detection).is_err());
-    assert_eq!(std::fs::read(&source).unwrap(), pixels);
 }
 
 #[test]
@@ -77,12 +53,18 @@ fn applies_exif_orientation_and_strips_metadata_before_cropping() {
         .unwrap();
     encoder.encode_image(&raw).unwrap();
 
-    let detection = Detection {
-        ruler: [0, 0, 32, 8],
-        garment: [0, 8, 32, 16],
-        marks: [(2, 4, 10.), (22, 4, 30.)],
+    let analysis = Analysis {
+        schema_version: 1,
+        provider: String::new(),
+        model: String::new(),
+        image_size: [32, 16],
+        category: None,
+        subtype: None,
+        ruler_box: Some([0, 0, 32, 8]),
+        garment_box: Some([0, 8, 32, 16]),
+        warnings: vec![],
     };
-    replay_crop(&source, &out, detection).unwrap();
+    crop_from_analysis(&source, &analysis, &out).unwrap();
 
     let out_bytes = std::fs::read(&out).unwrap();
     assert!(!out_bytes.windows(14).any(|s| s == b"private-marker"));

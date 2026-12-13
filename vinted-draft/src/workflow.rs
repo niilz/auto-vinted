@@ -19,9 +19,10 @@ use crate::materials::{
 };
 use crate::measure::bridge::{
     MEASUREMENT_GUIDE_CLOSE_TEXT, MEASUREMENT_GUIDE_LINK_TEXT, MeasurementApplyReport,
-    MeasurementGuide, apply_measurements_to_bridge, extract_measurement_fields,
+    MeasurementField, MeasurementGuide, apply_measurements_to_bridge, extract_measurement_fields,
     extract_measurement_guide,
 };
+use crate::measure::grid::{GridImageArtifact, render_measurement_grids};
 use crate::measure::provider::MeasurementProvider;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -60,6 +61,27 @@ pub struct DraftWorkflowRequest {
     pub save_draft: bool,
 }
 
+/// Context used by `run_draft_workflow` to render pure-Rust coordinate-grid
+/// inspection PNGs when measurements are left for the outer Vision agent.
+#[derive(Debug, Clone)]
+pub struct GridExportContext {
+    pub overview_photo: PathBuf,
+    pub analysis_path: Option<PathBuf>,
+    pub ruler_box: Option<[u32; 4]>,
+    pub grid_dir: PathBuf,
+}
+
+/// Measurements discovered in the live Vinted form that still need coordinates
+/// from the outer Vision agent (`agy`, `Hermes`, etc.).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingMeasurements {
+    pub overview_photo: Option<String>,
+    pub analysis_path: Option<String>,
+    pub required_fields: Vec<MeasurementField>,
+    pub measurement_guide: Option<MeasurementGuide>,
+    pub grid_images: Vec<GridImageArtifact>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DraftWorkflowReport {
     pub photos_uploaded: usize,
@@ -68,6 +90,7 @@ pub struct DraftWorkflowReport {
     pub materials: Option<MaterialApplyReport>,
     pub attributes: Option<AttributeApplyReport>,
     pub measurements: Option<MeasurementApplyReport>,
+    pub pending_measurements: Option<PendingMeasurements>,
     pub package_size: Option<String>,
     pub draft_saved: bool,
     pub warnings: Vec<String>,
@@ -336,6 +359,7 @@ pub struct WorkflowHooks<'a> {
     pub condition_chooser: Option<&'a mut dyn ConditionChooser>,
     pub label_resolver: Option<&'a mut dyn LabelResolver>,
     pub measurement_provider: Option<&'a mut dyn MeasurementProvider>,
+    pub grid_export: Option<GridExportContext>,
 }
 
 fn collect_live_label_candidates(
@@ -492,8 +516,11 @@ where
     };
 
     // Discover which measurement inputs Vinted actually unlocked for the chosen
-    // category, then invoke `measurement_provider` ONLY for those required fields.
+    // category. If a `measurement_provider` is configured, invoke it now;
+    // otherwise export pure-Rust coordinate-grid PNGs + Vinted's guide so the
+    // outer Vision agent (`agy`, `Hermes`) can read coordinates and apply them.
     let mut resolved_measurements = request.measurements.clone();
+    let mut pending_measurements = None;
     if let Some(provider) = hooks.measurement_provider {
         let dom_now = bridge.inspect("workflow-discover-measurements")?;
         ensure_no_vinted_error(&dom_now)?;
@@ -505,6 +532,24 @@ where
             for (k, v) in provided.values_cm {
                 resolved_measurements.entry(k).or_insert(v);
             }
+        }
+    } else if let Some(ctx) = hooks.grid_export
+        && resolved_measurements.is_empty()
+    {
+        let dom_now = bridge.inspect("workflow-discover-measurements")?;
+        ensure_no_vinted_error(&dom_now)?;
+        let required = extract_measurement_fields(&dom_now);
+        if !required.is_empty() {
+            let guide = fetch_measurement_guide(bridge);
+            let grid_images =
+                render_measurement_grids(&ctx.overview_photo, ctx.ruler_box, &ctx.grid_dir)?;
+            pending_measurements = Some(PendingMeasurements {
+                overview_photo: Some(ctx.overview_photo.display().to_string()),
+                analysis_path: ctx.analysis_path.map(|p| p.display().to_string()),
+                required_fields: required,
+                measurement_guide: guide,
+                grid_images,
+            });
         }
     }
 
@@ -537,6 +582,7 @@ where
         materials,
         attributes,
         measurements,
+        pending_measurements,
         package_size,
         draft_saved,
         warnings,

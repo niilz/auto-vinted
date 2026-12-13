@@ -34,12 +34,13 @@ use vinted_draft::measure::{
     bridge::{
         apply_measurements_to_bridge, extract_measurement_fields, values_from_measure_report,
     },
+    grid::render_measurement_grids,
     measure_overview,
     provider::{CommandMeasurementProvider, JevMeasurementProvider, MeasurementProvider},
 };
 use vinted_draft::workflow::{
-    DraftWorkflowRequest, LabelResolver, LiveWorkflowBridge, WorkflowHooks, run_draft_workflow,
-    save_draft_on_bridge, select_package_size_on_bridge,
+    DraftWorkflowRequest, GridExportContext, LabelResolver, LiveWorkflowBridge, WorkflowHooks,
+    run_draft_workflow, save_draft_on_bridge, select_package_size_on_bridge,
 };
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -234,6 +235,19 @@ fn run_analyze(photo: &Path) -> Result<(), Error> {
     eprintln!("provider=jev model={}", vinted_draft::analysis::MODEL);
     let result = vinted_draft::analysis::analyze(&client, photo)?;
     println!("{}", serde_json::to_string_pretty(&result)?);
+    Ok(())
+}
+
+fn run_grid(args: &[OsString]) -> Result<(), Error> {
+    // vinted-draft grid FOTO ANALYSIS.json --out-dir PFAD
+    if args.len() != 5 || args[3].to_str() != Some("--out-dir") {
+        return Err(USAGE.into());
+    }
+    let photo = Path::new(&args[1]);
+    let analysis: Analysis = serde_json::from_str(&fs::read_to_string(&args[2])?)?;
+    let out_dir = Path::new(&args[4]);
+    let artifacts = render_measurement_grids(photo, analysis.ruler_box, out_dir)?;
+    println!("{}", serde_json::to_string_pretty(&artifacts)?);
     Ok(())
 }
 
@@ -1055,6 +1069,22 @@ fn run_create(args: &[OsString]) -> Result<(), Error> {
             client: &jev_client,
             photos: parsed.request.photos.clone(),
         };
+        let saved_analysis_path = match &parsed.analysis_path {
+            Some(p) => p.clone(),
+            None => {
+                let dir = PathBuf::from("../tmp");
+                fs::create_dir_all(&dir)?;
+                let p = dir.join(format!("create-analysis-{}.json", std::process::id()));
+                fs::write(&p, serde_json::to_string_pretty(&analysis)?)?;
+                p
+            }
+        };
+        let grid_export = GridExportContext {
+            overview_photo: overview_path.clone(),
+            analysis_path: Some(saved_analysis_path),
+            ruler_box: analysis.ruler_box,
+            grid_dir: PathBuf::from("../tmp").join(format!("measure-grid-{}", std::process::id())),
+        };
         let mut cmd_measurer = parsed.measure_cmd.map(|cmd| {
             CommandMeasurementProvider::new(
                 cmd,
@@ -1090,6 +1120,7 @@ fn run_create(args: &[OsString]) -> Result<(), Error> {
                 condition_chooser: Some(&mut cond_chooser),
                 label_resolver: Some(&mut label_resolver),
                 measurement_provider: meas_provider,
+                grid_export: Some(grid_export),
             },
             Some(|options: &[vinted_draft::materials::MaterialOption]| {
                 analyze_materials(&jev_client, &photos_for_mat, options, &mat_cfg)
@@ -1133,6 +1164,13 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("Zuschnitt fehlgeschlagen: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("grid") => match run_grid(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("Gitter-Export fehlgeschlagen: {err}");
                 ExitCode::FAILURE
             }
         },

@@ -8,9 +8,10 @@ Lokaler, kostensensitiver Workflow zur Erstellung von Vinted-Entwürfen (ohne au
 
 Hermes, Pi, Antigravity oder n8n sind mögliche externe Aufrufer (Foto-Input-Agent), keine Voraussetzungen für das Rust-Tool.
 
-## Vinted-Titel und -Beschreibungen (Pi & Antigravity)
+## Agent-Skills (Antigravity, Pi & Hermes)
 
-Der [Vinted-Skill](.agents/skills/vinted-beschreibungen/SKILL.md) erstellt aus Stichpunkten oder Fotos einen Titel und eine Artikelbeschreibung und weist auf fehlende Angaben hin. Er stellt nichts online.
+- **[`vinted-draft`](.agents/skills/vinted-draft/SKILL.md):** Orchestriert den kompletten Entwurf-Workflow (Fotos → Titel/Beschreibung → `vinted-draft create` → Rust-Koordinatengitter ablesen → `measure` + `auto-measurements` → Rückfrage zu offenen Feldern).
+- **[`vinted-beschreibungen`](.agents/skills/vinted-beschreibungen/SKILL.md):** Erstellt sachliche, übersichtlich strukturierte (`✅`) Vinted-Titel und -Beschreibungen aus Stichpunkten oder Fotos und weist auf fehlende Angaben hin. Stellt nichts online.
 
-- **Pi:** im Projektverzeichnis `/skill:vinted-beschreibungen` gefolgt von den Artikeldaten (in einer laufenden Sitzung zuerst `/reload`, falls der Skill neu hinzugekommen ist).
-- **Antigravity (`agy`):** erkennt den Skill unter `.agents/skills/vinted-beschreibungen/` automatisch und nutzt ihn beim Erstellen oder Prüfen von Vinted-Titeln und -Beschreibungen.
+- **Pi:** im Projektverzeichnis `/skill:vinted-draft` oder `/skill:vinted-beschreibungen` (in einer laufenden Sitzung zuerst `/reload`).
+- **Antigravity (`agy`) / Hermes:** erkennen die Skills unter `.agents/skills/` automatisch.

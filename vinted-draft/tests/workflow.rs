@@ -7,8 +7,8 @@ use vinted_draft::attributes::{ConditionChooser, ConditionPick, DomOption};
 use vinted_draft::bridge::DomSnapshot;
 use vinted_draft::labels::{BrandSizeReport, LabelMatch};
 use vinted_draft::workflow::{
-    DraftWorkflowRequest, LabelResolver, WorkflowBridge, WorkflowHooks, extract_package_sizes,
-    extract_uploaded_photo_count, run_draft_workflow, save_draft_on_bridge,
+    DraftWorkflowRequest, GridExportContext, LabelResolver, WorkflowBridge, WorkflowHooks,
+    extract_package_sizes, extract_uploaded_photo_count, run_draft_workflow, save_draft_on_bridge,
     select_package_size_on_bridge, upload_photos_to_bridge,
 };
 
@@ -311,4 +311,60 @@ fn workflow_resolves_brand_size_labels_and_condition_automatically() {
     assert_eq!(attr.brand.as_deref(), Some("COS"));
     assert_eq!(attr.size.as_deref(), Some("M"));
     assert_eq!(attr.condition.as_deref(), Some("Sehr gut"));
+}
+
+#[test]
+fn workflow_exports_rust_measurement_grids_and_guide_when_no_provider_given() {
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tmp");
+    std::fs::create_dir_all(&base).unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("wf-grid-export-")
+        .tempdir_in(base)
+        .unwrap();
+    let photo = dir.path().join("overview.jpg");
+    image::RgbImage::from_fn(900, 700, |_, _| image::Rgb([70, 90, 75]))
+        .save(&photo)
+        .unwrap();
+
+    let meas_dom: DomSnapshot = serde_json::from_value(json!({
+        "url": "https://www.vinted.de/items/new",
+        "title": "Artikel verkaufen | Vinted",
+        "captured_at": "2026-12-13T15:50:00Z",
+        "fields": [
+            {"data_testid": "measurement-width--input", "placeholder": "Schulterweite (bspw. 20)"},
+            {"data_testid": "measurement-length--input", "placeholder": "Länge (bspw. 20)"}
+        ],
+        "buttons": [],
+        "overlays": []
+    }))
+    .unwrap();
+
+    let mut bridge = FakeWorkflowBridge::new(vec![meas_dom]);
+    type NoMatFn = fn(
+        &[vinted_draft::materials::MaterialOption],
+    ) -> Result<vinted_draft::materials::MaterialAnalysis, Error>;
+
+    let report = run_draft_workflow::<NoMatFn>(
+        &mut bridge,
+        WorkflowHooks {
+            grid_export: Some(GridExportContext {
+                overview_photo: photo.clone(),
+                analysis_path: Some(dir.path().join("analysis.json")),
+                ruler_box: Some([120, 50, 780, 120]),
+                grid_dir: dir.path().join("grids"),
+            }),
+            ..WorkflowHooks::default()
+        },
+        None,
+        &DraftWorkflowRequest::default(),
+    )
+    .unwrap();
+
+    let pending = report
+        .pending_measurements
+        .expect("expected pending_measurements");
+    assert_eq!(pending.required_fields.len(), 2);
+    assert_eq!(pending.grid_images.len(), 3);
+    assert!(PathBuf::from(&pending.grid_images[0].path).is_file());
+    assert!(PathBuf::from(&pending.grid_images[2].path).is_file());
 }

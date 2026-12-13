@@ -7,9 +7,8 @@ use std::{
 };
 use vinted_draft::analysis::Analysis;
 use vinted_draft::attributes::{
-    AttributeBridge, AttributeRequest, BRAND_TRIGGER_TESTID, JevColorChooser, JevConditionChooser,
-    LiveAttributeBridge, SIZE_TRIGGER_TESTID, apply_attributes_to_bridge, extract_brand_options,
-    extract_size_options,
+    AttributeBridge, AttributeRequest, BRAND_TRIGGER_TESTID, JevColorChooser, LiveAttributeBridge,
+    SIZE_TRIGGER_TESTID, apply_attributes_to_bridge, extract_brand_options, extract_size_options,
 };
 use vinted_draft::bridge::DraftPlan;
 use vinted_draft::bridge::{
@@ -37,8 +36,8 @@ use vinted_draft::measure::{
     provider::{JevMeasurementProvider, MeasurementProvider},
 };
 use vinted_draft::workflow::{
-    DraftWorkflowRequest, GridExportContext, JevPackageSizeChooser, LabelResolver,
-    LiveWorkflowBridge, WorkflowHooks, run_draft_workflow, select_package_size_on_bridge,
+    DraftWorkflowRequest, GridExportContext, LabelResolver, LiveWorkflowBridge, WorkflowHooks,
+    run_draft_workflow, select_package_size_on_bridge,
 };
 
 type Error = Box<dyn std::error::Error + Send + Sync>;

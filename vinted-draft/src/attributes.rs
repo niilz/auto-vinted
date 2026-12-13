@@ -6,10 +6,9 @@
 
 use crate::analysis::MODEL;
 use crate::bridge::{BridgeClient, BrowserCommand, DomSnapshot};
-use crate::images::prepare_upload_jpeg;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, path::Path, time::Duration};
-use typesafe::{Choice, Image, Noul, Questions, blocking::Client, json};
+use std::{collections::BTreeSet, time::Duration};
+use typesafe::{Choice, Noul, Questions, json};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -125,18 +124,7 @@ pub trait ConditionChooser {
 /// Jev-backed condition selector: 1 bundled request (`fits` Noul + `condition`
 /// Choice) over Vinted's live condition radio options. Leaves condition open
 /// when uncertain (`< 0.7`) rather than guessing.
-pub struct JevConditionChooser<'a> {
-    client: &'a Client,
-    image: Image,
-}
-
-impl<'a> JevConditionChooser<'a> {
-    pub fn new(client: &'a Client, photo: &Path) -> Result<Self, Error> {
-        let prepared = prepare_upload_jpeg(photo)?;
-        let image = Image::from_bytes(&prepared.jpeg_bytes)?;
-        Ok(Self { client, image })
-    }
-}
+pub use crate::images::JevPhoto as JevConditionChooser;
 
 impl ConditionChooser for JevConditionChooser<'_> {
     fn choose_condition(&mut self, options: &[DomOption]) -> Result<Option<ConditionPick>, Error> {
@@ -164,7 +152,7 @@ impl ConditionChooser for JevConditionChooser<'_> {
             .client
             .system_one(json!({ "photo": "img-cond-01" }), questions)
             .model(MODEL)
-            .image("img-cond-01", self.image.clone())
+            .image("img-cond-01", self.asset())
             .retry(typesafe::RetryPolicy::none())
             .send()
             .map_err(|err| format!("Jev-Zustand-Anfrage fehlgeschlagen: {err}"))?;
@@ -196,18 +184,7 @@ impl ConditionChooser for JevConditionChooser<'_> {
 /// Jev-backed color selector: 1 bundled request (`fits` Noul + `primary_color`
 /// Choice + `has_secondary_color` Noul) for solid garments, and 1 optional
 /// second Choice when a distinct second color is confirmed.
-pub struct JevColorChooser<'a> {
-    client: &'a Client,
-    image: Image,
-}
-
-impl<'a> JevColorChooser<'a> {
-    pub fn new(client: &'a Client, photo: &Path) -> Result<Self, Error> {
-        let prepared = prepare_upload_jpeg(photo)?;
-        let image = Image::from_bytes(&prepared.jpeg_bytes)?;
-        Ok(Self { client, image })
-    }
-}
+pub use crate::images::JevPhoto as JevColorChooser;
 
 impl ColorChooser for JevColorChooser<'_> {
     fn choose_colors(&mut self, options: &[DomOption]) -> Result<Vec<ColorPick>, Error> {
@@ -241,7 +218,7 @@ impl ColorChooser for JevColorChooser<'_> {
             .client
             .system_one(json!({ "photo": "img-color-01" }), questions)
             .model(MODEL)
-            .image("img-color-01", self.image.clone())
+            .image("img-color-01", self.asset())
             .retry(typesafe::RetryPolicy::none())
             .send()
             .map_err(|err| format!("Jev-Farb-Anfrage fehlgeschlagen: {err}"))?;
@@ -293,7 +270,7 @@ impl ColorChooser for JevColorChooser<'_> {
                 .client
                 .system_one(json!({ "photo": "img-color-02" }), q2)
                 .model(MODEL)
-                .image("img-color-02", self.image.clone())
+                .image("img-color-02", self.asset())
                 .retry(typesafe::RetryPolicy::none())
                 .send()
                 .map_err(|err| format!("Jev-Zweitfarb-Anfrage fehlgeschlagen: {err}"))?;

@@ -116,9 +116,9 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
             &mut parsed.request,
         )?;
         let mut cat_chooser = JevCategoryChooser::new(&jev_client, &classification_photo)?;
-        let mut color_chooser = JevColorChooser::new(&jev_client, &classification_photo)?;
-        let mut cond_chooser = JevConditionChooser::new(&jev_client, &classification_photo)?;
-        let mut pkg_chooser = JevPackageSizeChooser::new(&jev_client, &classification_photo)?;
+        let mut color_chooser = cat_chooser.clone();
+        let mut cond_chooser = cat_chooser.clone();
+        let mut pkg_chooser = cat_chooser.clone();
         let mut label_resolver = JevLabelResolver {
             client: &jev_client,
             photos: parsed.request.photos.clone(),

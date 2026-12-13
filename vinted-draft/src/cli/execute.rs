@@ -53,7 +53,7 @@ pub(super) fn run(connection: args::Connection, action: ExecAction) -> Result<()
         let report = if let Some(photo_path) = photo {
             let jev_client = build_jev_client()?;
             let mut color_chooser = JevColorChooser::new(&jev_client, &photo_path)?;
-            let mut cond_chooser = JevConditionChooser::new(&jev_client, &photo_path)?;
+            let mut cond_chooser = color_chooser.clone();
             apply_attributes_to_bridge(
                 &mut live_bridge,
                 Some(&mut color_chooser),

@@ -5,10 +5,9 @@
 use crate::analysis::MODEL;
 use crate::bridge::{BridgeClient, BrowserCommand, DomSnapshot};
 use crate::category::verify_category_step;
-use crate::images::prepare_upload_jpeg;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, path::Path, time::Duration};
-use typesafe::{Choice, Image, Noul, Questions, blocking::Client, json};
+use std::{collections::BTreeSet, time::Duration};
+use typesafe::{Choice, Noul, Questions, json};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -123,18 +122,7 @@ impl CategoryBridge for LiveCategoryBridge<'_> {
 
 /// Jev-backed `CategoryChooser` that prepares the overview photo once and sends
 /// one bundled `Noul` (`fits`) + `Choice` (`category`) request per submenu level.
-pub struct JevCategoryChooser<'a> {
-    client: &'a Client,
-    image: Image,
-}
-
-impl<'a> JevCategoryChooser<'a> {
-    pub fn new(client: &'a Client, photo: &Path) -> Result<Self, Error> {
-        let prepared = prepare_upload_jpeg(photo)?;
-        let image = Image::from_bytes(&prepared.jpeg_bytes)?;
-        Ok(Self { client, image })
-    }
-}
+pub use crate::images::JevPhoto as JevCategoryChooser;
 
 impl CategoryChooser for JevCategoryChooser<'_> {
     fn choose(
@@ -173,7 +161,7 @@ impl CategoryChooser for JevCategoryChooser<'_> {
             .client
             .system_one(json!({ "photo": "img-cat-01" }), questions)
             .model(MODEL)
-            .image("img-cat-01", self.image.clone())
+            .image("img-cat-01", self.asset())
             .retry(typesafe::RetryPolicy::none())
             .send()
             .map_err(|err| format!("Jev-Kategorie-Anfrage fehlgeschlagen: {err}"))?;

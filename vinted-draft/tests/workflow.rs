@@ -487,7 +487,13 @@ fn workflow_selects_package_size_via_chooser_and_jev_chooser_bundles_one_call() 
             .unwrap();
     });
 
-    let mut jev_pkg = JevPackageSizeChooser::new(&client, &photo).unwrap();
+    let prepared = vinted_draft::images::JevPhoto::new(&client, &photo).unwrap();
+    // All four chooser roles can operate from one prepared image without reopening the file.
+    std::fs::remove_file(&photo).unwrap();
+    let _: vinted_draft::attributes::JevColorChooser<'_> = prepared.clone();
+    let _: vinted_draft::attributes::JevConditionChooser<'_> = prepared.clone();
+    let _: vinted_draft::category_tree::JevCategoryChooser<'_> = prepared.clone();
+    let mut jev_pkg: JevPackageSizeChooser<'_> = prepared;
     let pick = jev_pkg
         .choose_package_size(
             &[

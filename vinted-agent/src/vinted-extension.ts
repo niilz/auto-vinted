@@ -132,7 +132,7 @@ export function createVintedExtension(
     parameters: obj({ id: str() }),
     replay: "safe",
     execute: async ({ id }) => {
-      const image = await photos.read(id);
+      const image = await photos.read(id, binaryPath);
       return {
         output: [
           {

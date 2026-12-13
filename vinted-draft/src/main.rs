@@ -1054,6 +1054,9 @@ fn prepare_overview_and_crop(
 
 fn run_create(args: &[OsString]) -> Result<(), Error> {
     let mut parsed = parse_create_args(args)?;
+    if parsed.request.photos.len() > 20 {
+        return Err("Maximal 20 Fotos".into());
+    }
     let bridge_client = BridgeClient::new(parsed.url);
     let mut live_bridge = LiveWorkflowBridge::new(&bridge_client, parsed.timeout);
     let raw_overview = parsed
@@ -1156,6 +1159,15 @@ fn run_create(args: &[OsString]) -> Result<(), Error> {
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.first().and_then(|s| s.to_str()) {
+        Some("preview") if args.len() == 2 => {
+            use std::io::Write;
+            match vinted_draft::images::listing_jpeg(Path::new(&args[1])) {
+                Ok(bytes) if std::io::stdout().lock().write_all(&bytes).is_ok() => {
+                    ExitCode::SUCCESS
+                }
+                _ => ExitCode::FAILURE,
+            }
+        }
         Some("create") => match run_create(&args) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {

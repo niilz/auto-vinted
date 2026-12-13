@@ -20,10 +20,44 @@ pub(crate) struct PreparedUpload {
 /// Decode a local photo and apply its EXIF orientation once so analysis,
 /// cropping, and GUI probes always operate on the exact same upright pixel grid.
 pub(crate) fn load_oriented(path: &Path) -> Result<DynamicImage, ImageError> {
-    // Guess the format from file content rather than extension, matching previous behavior.
-    let mut decoder = ImageReader::open(path)?
-        .with_guessed_format()?
-        .into_decoder()?;
+    use std::io::{BufReader, Error as IoError, ErrorKind, Read};
+    const MAX_BYTES: u64 = 25 * 1024 * 1024;
+    let invalid = || {
+        IoError::new(
+            ErrorKind::InvalidData,
+            "Ungültiges Foto oder Größenlimit überschritten",
+        )
+    };
+    if !path.symlink_metadata()?.is_file() {
+        return Err(invalid().into());
+    }
+    let file = File::open(path)?;
+    if !file.metadata()?.is_file() || file.metadata()?.len() > MAX_BYTES {
+        return Err(invalid().into());
+    }
+    // Limit both compressed bytes and decoded pixels before allocating the full frame.
+    let mut bytes = Vec::new();
+    BufReader::new(file)
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(invalid().into());
+    }
+    let mut reader = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder()?;
+    let (w, h) = decoder.dimensions();
+    if w == 0
+        || h == 0
+        || u64::from(w) * u64::from(h) > 50_000_000
+        || decoder.total_bytes() > 256 * 1024 * 1024
+    {
+        return Err(invalid().into());
+    }
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
@@ -67,6 +101,20 @@ pub(crate) fn prepare_upload_jpeg(
         original_size,
         jpeg_bytes,
     })
+}
+
+/// The browser and the agent must never receive original file bytes, even for labels.
+pub fn listing_jpeg(path: &Path) -> Result<Vec<u8>, ImageError> {
+    let image = load_oriented(path)?;
+    let mut bytes = Vec::new();
+    image.write_with_encoder(JpegEncoder::new_with_quality(
+        &mut bytes,
+        LISTING_CROP_JPEG_QUALITY,
+    ))?;
+    if bytes.len() > 8 * 1024 * 1024 {
+        return Err(std::io::Error::other("Upload-JPEG größer als 8 MiB").into());
+    }
+    Ok(bytes)
 }
 
 /// Replay a detection on a single local photograph without calling a provider.

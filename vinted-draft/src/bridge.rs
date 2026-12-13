@@ -438,12 +438,8 @@ impl BridgeClient {
         photo_path: &Path,
         timeout: Duration,
     ) -> Result<CommandOutcome, Error> {
-        let bytes = fs::read(photo_path)?;
-        let filename = photo_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("photo.jpg")
-            .to_owned();
+        let bytes = crate::images::listing_jpeg(photo_path)?;
+        let filename = "photo.jpg".to_owned();
         let cmd = BrowserCommand::AttachPhoto {
             filename,
             jpeg_base64: BASE64.encode(bytes),

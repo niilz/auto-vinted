@@ -89,6 +89,22 @@ test("durable harness orchestrates vinted_create and vinted_measure_and_fill wit
             ],
             grid_images: [
               {
+                role: "ruler_top",
+                path: path.join(
+                  sessionDir,
+                  "measurement",
+                  "grid-ruler-top.png",
+                ),
+              },
+              {
+                role: "ruler_bottom",
+                path: path.join(
+                  sessionDir,
+                  "measurement",
+                  "grid-ruler-bottom.png",
+                ),
+              },
+              {
                 role: "garment",
                 path: path.join(sessionDir, "measurement", "grid-garment.png"),
                 crop_box: [0, 0, 1000, 800],

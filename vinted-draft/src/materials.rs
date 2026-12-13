@@ -3,7 +3,7 @@
 //! material checkbox with bundled Jev `Noul` questions.
 
 use crate::analysis::MODEL;
-use crate::bridge::{BridgeClient, BrowserCommand, DomSnapshot};
+use crate::bridge::DomSnapshot;
 use crate::images::{load_oriented, prepare_upload_jpeg};
 use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,6 @@ use std::{
     fs::File,
     io::Write,
     path::{Path, PathBuf},
-    time::Duration,
 };
 use typesafe::{BoxQuestion, Image, Noul, Questions, blocking::Client, json};
 
@@ -478,60 +477,6 @@ pub trait MaterialBridge {
     fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error>;
     fn click_id(&mut self, target_id: &str) -> Result<DomSnapshot, Error>;
     fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error>;
-}
-
-/// Live `MaterialBridge` adapter backed by `BridgeClient`.
-pub struct LiveMaterialBridge<'a> {
-    client: &'a BridgeClient,
-    timeout: Duration,
-}
-
-impl<'a> LiveMaterialBridge<'a> {
-    pub fn new(client: &'a BridgeClient, timeout: Duration) -> Self {
-        Self { client, timeout }
-    }
-}
-
-impl MaterialBridge for LiveMaterialBridge<'_> {
-    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error> {
-        let outcome = self.client.exec(
-            &BrowserCommand::InspectDom {
-                note: note.to_owned(),
-            },
-            self.timeout,
-        )?;
-        if !outcome.ok {
-            return Err(outcome.detail.into());
-        }
-        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
-    }
-
-    fn click_id(&mut self, target_id: &str) -> Result<DomSnapshot, Error> {
-        let outcome = self.client.exec(
-            &BrowserCommand::Click {
-                target: target_id.to_owned(),
-                exact: true,
-            },
-            self.timeout,
-        )?;
-        if !outcome.ok {
-            return Err(outcome.detail.into());
-        }
-        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
-    }
-
-    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error> {
-        let outcome = self.client.exec(
-            &BrowserCommand::PressKey {
-                key: key.to_owned(),
-            },
-            self.timeout,
-        )?;
-        if !outcome.ok {
-            return Err(outcome.detail.into());
-        }
-        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

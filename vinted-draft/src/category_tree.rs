@@ -3,10 +3,10 @@
 //! decisions over the actual `catalog-<digits>` controls offered by the live DOM.
 
 use crate::analysis::MODEL;
-use crate::bridge::{BridgeClient, BrowserCommand, DomSnapshot};
+use crate::bridge::DomSnapshot;
 use crate::category::verify_category_step;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, time::Duration};
+use std::collections::BTreeSet;
 use typesafe::{Choice, Noul, Questions, json};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -77,47 +77,6 @@ pub trait CategoryChooser {
         path_so_far: &[String],
         options: &[CategoryOption],
     ) -> Result<Option<ChoicePick>, Error>;
-}
-
-/// Live `CategoryBridge` adapter backed by `BridgeClient`.
-pub struct LiveCategoryBridge<'a> {
-    client: &'a BridgeClient,
-    timeout: Duration,
-}
-
-impl<'a> LiveCategoryBridge<'a> {
-    pub fn new(client: &'a BridgeClient, timeout: Duration) -> Self {
-        Self { client, timeout }
-    }
-}
-
-impl CategoryBridge for LiveCategoryBridge<'_> {
-    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error> {
-        let outcome = self.client.exec(
-            &BrowserCommand::InspectDom {
-                note: note.to_owned(),
-            },
-            self.timeout,
-        )?;
-        if !outcome.ok {
-            return Err(outcome.detail.into());
-        }
-        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
-    }
-
-    fn click_id(&mut self, target_id: &str) -> Result<DomSnapshot, Error> {
-        let outcome = self.client.exec(
-            &BrowserCommand::Click {
-                target: target_id.to_owned(),
-                exact: true,
-            },
-            self.timeout,
-        )?;
-        if !outcome.ok {
-            return Err(outcome.detail.into());
-        }
-        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
-    }
 }
 
 /// Jev-backed `CategoryChooser` that prepares the overview photo once and sends

@@ -315,6 +315,17 @@ fn command_queue_binds_one_tab_and_keeps_snapshots_in_memory() {
 }
 
 #[test]
+fn adapters_reject_navigation_and_report_typed_fields() {
+    let mut dom: vinted_draft::bridge::DomSnapshot =serde_json::from_value(json!({"url":"https://www.vinted.de/items/new?locale=de","title":"Vinted","captured_at":"now","fields":[{"data_testid":"category-shoe-input","label":"Schuhe","value":"42"}]})).unwrap();
+    assert!(dom.is_draft_page());
+    let field = dom.controls().next().unwrap();
+    assert_eq!(field.id, "category-shoe-input");
+    assert_eq!(field.value, "42");
+    dom.url = "https://www.vinted.de/items/new-other".into();
+    assert!(!dom.is_draft_page());
+}
+
+#[test]
 fn rejects_publish_button_click_commands() {
     let dir = temp_out_dir("bridge-safety-");
     let server = BridgeServer::bind(BridgeConfig {

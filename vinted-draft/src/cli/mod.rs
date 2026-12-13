@@ -7,8 +7,8 @@ use std::{
 };
 use vinted_draft::analysis::Analysis;
 use vinted_draft::attributes::{
-    AttributeBridge, AttributeRequest, BRAND_TRIGGER_TESTID, JevColorChooser, LiveAttributeBridge,
-    SIZE_TRIGGER_TESTID, apply_attributes_to_bridge, extract_brand_options, extract_size_options,
+    AttributeBridge, AttributeRequest, BRAND_TRIGGER_TESTID, JevColorChooser, SIZE_TRIGGER_TESTID,
+    apply_attributes_to_bridge, extract_brand_options, extract_size_options,
 };
 use vinted_draft::bridge::DraftPlan;
 use vinted_draft::bridge::{
@@ -16,15 +16,13 @@ use vinted_draft::bridge::{
     SessionToken,
 };
 use vinted_draft::category_tree::{
-    CategoryTreeConfig, DEFAULT_ROOT_CATEGORY, JevCategoryChooser, LiveCategoryBridge,
-    select_category_tree,
+    CategoryTreeConfig, DEFAULT_ROOT_CATEGORY, JevCategoryChooser, select_category_tree,
 };
 use vinted_draft::config::{Config, Env};
 use vinted_draft::images::crop_from_analysis;
 use vinted_draft::labels::{LabelDetectConfig, analyze_brand_and_size};
 use vinted_draft::materials::{
-    LiveMaterialBridge, MaterialOptionsConfig, analyze_materials, apply_materials_to_bridge,
-    extract_material_options,
+    MaterialOptionsConfig, analyze_materials, apply_materials_to_bridge, extract_material_options,
 };
 use vinted_draft::measure::{
     MeasureInput, MeasurementReport,
@@ -36,8 +34,8 @@ use vinted_draft::measure::{
     provider::{JevMeasurementProvider, MeasurementProvider},
 };
 use vinted_draft::workflow::{
-    DraftWorkflowRequest, GridExportContext, LabelResolver, LiveWorkflowBridge, WorkflowHooks,
-    run_draft_workflow, select_package_size_on_bridge,
+    BridgeAdapter, DraftWorkflowRequest, GridExportContext, LabelResolver, LiveWorkflowBridge,
+    WorkflowHooks, run_draft_workflow, select_package_size_on_bridge,
 };
 
 type Error = Box<dyn std::error::Error + Send + Sync>;

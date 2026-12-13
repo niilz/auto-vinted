@@ -1,8 +1,7 @@
 use crate::analysis::Analysis;
-use crate::geometry::{Detection, Plan, measurement};
 use image::{
     DynamicImage, ImageDecoder, ImageError, ImageReader, codecs::jpeg::JpegEncoder,
-    codecs::png::PngEncoder, imageops::FilterType,
+    imageops::FilterType,
 };
 use std::{error::Error, fs::File, io::Write, path::Path};
 
@@ -115,25 +114,6 @@ pub fn listing_jpeg(path: &Path) -> Result<Vec<u8>, ImageError> {
         return Err(std::io::Error::other("Upload-JPEG größer als 8 MiB").into());
     }
     Ok(bytes)
-}
-
-/// Replay a detection on a single local photograph without calling a provider.
-pub fn replay_crop(
-    source: &Path,
-    output: &Path,
-    detection: Detection,
-) -> Result<Plan, Box<dyn Error>> {
-    let image = load_oriented(source)?;
-    let (w, h) = (image.width(), image.height());
-    let plan = measurement((w, h), detection)?;
-    let cropped = image.crop_imm(0, plan.crop_top, w, h - plan.crop_top);
-
-    // Encode into memory before creating the output file so an encoding error
-    // never leaves a partial file behind, and fresh encoding strips source EXIF metadata.
-    let mut png = Vec::new();
-    cropped.write_with_encoder(PngEncoder::new(&mut png))?;
-    File::create_new(output)?.write_all(&png)?;
-    Ok(plan)
 }
 
 /// Remove the folding ruler strip from an overview photo using the `[l, t, r, b]`

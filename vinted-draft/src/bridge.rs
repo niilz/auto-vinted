@@ -13,9 +13,10 @@
 //!   are rejected at validation time with `422` so the bridge can never publish an item.
 
 mod auth;
-use crate::gui_fill::DraftPlan;
+mod plan;
 pub use auth::SessionToken;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+pub use plan::{DraftPlan, FieldAction};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{

@@ -44,6 +44,8 @@ const CLIENT_SOCKET_TIMEOUT: Duration = Duration::from_secs(10);
 
 const FORBIDDEN_PUBLISH_TARGETS: &[&str] = &[
     "upload-form-save-button",
+    "upload-form-save-draft-button",
+    "entwurf speichern",
     "hochladen",
     "veröffentlichen",
     "veroeffentlichen",
@@ -122,13 +124,46 @@ pub struct CommandOutcome {
 }
 
 pub fn validate_command(cmd: &BrowserCommand) -> Result<(), &'static str> {
-    if let BrowserCommand::Click { target, .. } = cmd {
-        let normalized = target.trim().to_lowercase();
-        if FORBIDDEN_PUBLISH_TARGETS.contains(&normalized.as_str()) {
-            return Err("publish_action_forbidden");
+    let identifier = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 160
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_:".contains(&b))
+    };
+    match cmd {
+        BrowserCommand::Click { target, .. }
+            if FORBIDDEN_PUBLISH_TARGETS.contains(&target.trim().to_lowercase().as_str()) =>
+        {
+            Err("publish_action_forbidden")
         }
+        // Dynamic option IDs are resolved against live form controls in the browser.
+        BrowserCommand::Click { target, exact }
+            if (*exact && identifier(target))
+                || matches!(
+                    target.as_str(),
+                    "Infos zu Größen und Entschädigungen"
+                        | "Ratgeber zum Ausmessen"
+                        | "Fertig"
+                        | "Schließen"
+                        | "OK"
+                ) =>
+        {
+            Ok(())
+        }
+        BrowserCommand::SetText { target, value }
+            if identifier(target) && value.len() <= 16_384 =>
+        {
+            Ok(())
+        }
+        BrowserCommand::PressKey { key } if key == "Escape" => Ok(()),
+        BrowserCommand::InspectDom { note } if note.len() <= 256 => Ok(()),
+        BrowserCommand::FillPlan => Ok(()),
+        BrowserCommand::AttachPhoto {
+            filename,
+            jpeg_base64,
+        } if filename == "photo.jpg" && jpeg_base64.starts_with("/9j/") => Ok(()),
+        _ => Err("unsupported_form_action"),
     }
-    Ok(())
 }
 
 pub struct BridgeServer {

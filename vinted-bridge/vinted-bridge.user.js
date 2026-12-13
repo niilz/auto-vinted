@@ -24,9 +24,13 @@
   const SETTLE_AFTER_CLICK_MS = 450;
   const SETTLE_AFTER_TEXT_MS = 150;
 
-  const FORBIDDEN_TESTIDS = new Set(["upload-form-save-button"]);
+  const FORBIDDEN_TESTIDS = new Set([
+    "upload-form-save-button",
+    "upload-form-save-draft-button",
+  ]);
   const FORBIDDEN_LABELS = new Set([
     "hochladen",
+    "entwurf speichern",
     "veröffentlichen",
     "veroeffentlichen",
   ]);
@@ -113,7 +117,9 @@
     const testId = (el.getAttribute("data-testid") || "").toLowerCase();
     if (
       FORBIDDEN_TESTIDS.has(testId) ||
-      el.closest('[data-testid="upload-form-save-button"]')
+      el.closest(
+        '[data-testid="upload-form-save-button"], [data-testid="upload-form-save-draft-button"], [type="submit"], [formaction]',
+      )
     ) {
       return true;
     }
@@ -345,7 +351,55 @@
     };
   }
 
+  function allowedControl(el, target) {
+    if (
+      isInSiteChrome(el) ||
+      isForbiddenPublishElement(el, target) ||
+      el.closest("a[href],button:not([type])")?.form
+    )
+      return false;
+    const id = el.getAttribute("data-testid") || el.getAttribute("id") || "";
+    // Category changes reveal new control IDs. Match their live semantics, not a catalog of values.
+    if (
+      /^(?:[\w-]+-dropdown-input|category-[\w-]+-input|\d+-package-size--cell|(?:catalog|brand|condition|material|filter-grid-option|size-group-\d+-grid-option)-\d+)$/.test(
+        id,
+      )
+    )
+      return true;
+    if (
+      [
+        "Ratgeber zum Ausmessen",
+        "Infos zu Größen und Entschädigungen",
+      ].includes(target)
+    )
+      return cleanText(el.textContent) === target && !el.closest("a[href]");
+    if (["Fertig", "Schließen", "OK"].includes(target))
+      return (
+        !!el.closest('[role="dialog"], [aria-modal="true"]') &&
+        cleanText(el.textContent) === target
+      );
+    if (el.closest("a[href]")) return false;
+    return (
+      el.matches(
+        '[role="option"],[role="menuitemradio"],[role="menuitemcheckbox"],[role="checkbox"],[role="radio"],[role="combobox"],input[type="radio"],input[type="checkbox"],select',
+      ) ||
+      (!!el.closest('[data-radix-popper-content-wrapper],[role="listbox"]') &&
+        el.matches('li,label,[role="menuitem"],[data-testid*="option"]'))
+    );
+  }
   function setReactInputValue(el, value) {
+    if (
+      !onDraftPage() ||
+      !isVisible(el) ||
+      isInSiteChrome(el) ||
+      !el.matches(
+        'textarea,input:not([type]),input[type="text"],input[type="number"],input[type="search"],input[type="tel"]',
+      ) ||
+      el.disabled ||
+      el.readOnly ||
+      isForbiddenPublishElement(el, "")
+    )
+      throw new Error("Unzulässiges Textfeld");
     el.scrollIntoView({ block: "center", behavior: "instant" });
     const proto =
       el.tagName.toLowerCase() === "textarea"
@@ -392,41 +446,16 @@
       ].includes(type);
     });
 
-    let best = null;
-    let bestScore = 0;
+    const matches = [];
     for (const el of candidates) {
       const label = resolveLabel(el).toLowerCase();
       const name = (el.getAttribute("name") || "").toLowerCase();
       const id = (el.getAttribute("id") || "").toLowerCase();
       const testId = (el.getAttribute("data-testid") || "").toLowerCase();
-      const placeholder = cleanText(
-        el.getAttribute("placeholder"),
-      ).toLowerCase();
-      let s = 0;
-      if (
-        testId === needle ||
-        id === needle ||
-        name === needle ||
-        label === needle
-      )
-        s = 4;
-      else if (
-        label.startsWith(needle) ||
-        testId.includes(needle) ||
-        id.includes(needle)
-      )
-        s = 3;
-      else if (label.includes(needle) || placeholder.includes(needle)) s = 2;
-      if (
-        el.closest('[role="dialog"], [class*="dropdown"], [class*="Dropdown"]')
-      )
-        s += 0.5;
-      if (s > bestScore) {
-        bestScore = s;
-        best = el;
-      }
+      if (needle && [label, name, id, testId].includes(needle))
+        matches.push(el);
     }
-    return best;
+    return matches.length === 1 ? matches[0] : null;
   }
 
   function findClickableTarget(target, exact) {
@@ -437,7 +466,7 @@
     const byTestId = document.querySelector(
       `[data-testid="${CSS.escape(target)}"]`,
     );
-    if (byTestId && isVisible(byTestId)) {
+    if (byTestId && isVisible(byTestId) && allowedControl(byTestId, target)) {
       if (isForbiddenPublishElement(byTestId, target)) {
         throw new Error("Veröffentlichen ('Hochladen') ist gesperrt.");
       }
@@ -445,7 +474,7 @@
     }
 
     const byId = document.getElementById(target);
-    if (byId && isVisible(byId)) {
+    if (byId && isVisible(byId) && allowedControl(byId, target)) {
       if (isForbiddenPublishElement(byId, target)) {
         throw new Error("Veröffentlichen ('Hochladen') ist gesperrt.");
       }
@@ -474,7 +503,7 @@
 
     for (const el of document.querySelectorAll(selector)) {
       if (isInSiteChrome(el) || !isVisible(el)) continue;
-      if (isForbiddenPublishElement(el, "")) continue;
+      if (!allowedControl(el, target)) continue;
 
       const text = cleanText(
         el.textContent || el.getAttribute("aria-label") || el.value,
@@ -596,8 +625,7 @@
   function attachPhotoToInput(filename, jpegBase64) {
     const input =
       document.querySelector('[data-testid="add-photos-input"]') ||
-      document.querySelector('input[type="file"][name="photos"]') ||
-      document.querySelector('input[type="file"]');
+      document.querySelector('input[type="file"][name="photos"]');
     if (!input) {
       throw new Error("Foto-Datei-Input (add-photos-input) nicht gefunden.");
     }
@@ -619,6 +647,7 @@
   }
 
   async function executeCommand(cmd) {
+    if (!onDraftPage()) throw new Error("Falsche Seite");
     switch (cmd.op) {
       case "fill_plan": {
         const plan = await bridgeRequest("GET", "/plan");
@@ -670,11 +699,11 @@
       }
 
       case "click": {
-        const el = findClickableTarget(cmd.target, Boolean(cmd.exact));
+        const el = findClickableTarget(cmd.target, true);
         if (!el) {
           throw new Error(`Klick-Ziel nicht gefunden: ${cmd.target}`);
         }
-        if (isForbiddenPublishElement(el, cmd.target)) {
+        if (!allowedControl(el, cmd.target)) {
           throw new Error("Veröffentlichen ('Hochladen') ist gesperrt.");
         }
         const trace = await dispatchDomClick(el);
@@ -685,6 +714,7 @@
       }
 
       case "press_key": {
+        if (cmd.key !== "Escape") throw new Error("Taste gesperrt");
         const active = document.activeElement || document.body;
         const init = { key: cmd.key, bubbles: true, cancelable: true };
         active.dispatchEvent(new KeyboardEvent("keydown", init));

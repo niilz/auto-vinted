@@ -65,6 +65,8 @@ function harness({
   };
   const injection = `
     findClickableTarget = () => target;
+    onDraftPage=()=>true;
+    globalThis.allowed=allowedControl;
     sleep = async () => {};
     extractDomSnapshot = () => ({open_options:[]});
     globalThis.execute = executeCommand;
@@ -78,9 +80,34 @@ function harness({
       ),
     context,
   );
-  return { events, execute: context.execute };
+  return { events, execute: context.execute, allowed: context.allowed };
 }
 
+test("category-specific choices use live controls, not arbitrary buttons", async () => {
+  const h = harness();
+  const el = {
+    closest: () => null,
+    getAttribute: () => null,
+    matches: () => false,
+  };
+  assert.equal(h.allowed(el, "some-button"), false);
+  assert.equal(
+    h.allowed(
+      { ...el, matches: (s) => s.includes("option") },
+      "new-attribute-21",
+    ),
+    true,
+  );
+  await assert.rejects(
+    h.execute({ op: "click", target: "upload-form-save-draft-button" }),
+    /gesperrt/,
+  );
+  await assert.rejects(
+    h.execute({ op: "press_key", key: "Enter" }),
+    /gesperrt/,
+  );
+  assert.equal(h.events.length, 0);
+});
 test("Radix trigger receives primary pointer down before click", async () => {
   const h = harness();
   await h.execute({

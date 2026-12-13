@@ -426,16 +426,40 @@ fn find_unique_ci<'a>(options: &'a [DomOption], wanted: &str) -> Result<&'a DomO
     Ok(first)
 }
 
-fn apply_brand(bridge: &mut dyn AttributeBridge, brand: &str) -> Result<String, Error> {
+fn apply_brand(
+    bridge: &mut dyn AttributeBridge,
+    initial: &DomSnapshot,
+    brand: &str,
+) -> Result<String, Error> {
+    // If Vinted already pre-selected the exact brand (e.g. from photo upload),
+    // skip opening/searching the dropdown to avoid unnecessary debounce races.
+    if trigger_shows(initial, BRAND_TRIGGER_TESTID, brand) {
+        return Ok(brand.to_owned());
+    }
+
     let _ = bridge.click_id(BRAND_TRIGGER_TESTID)?;
     let opened = bridge.inspect("attr-brand-open")?;
     ensure_no_vinted_error(&opened)?;
 
     let _ = bridge.set_text(BRAND_SEARCH_TESTID, brand)?;
-    let filtered = bridge.inspect("attr-brand-filtered")?;
+    let mut filtered = bridge.inspect("attr-brand-filtered")?;
     ensure_no_vinted_error(&filtered)?;
+    let mut options = extract_brand_options(&filtered);
+    // Vinted's brand search debounces/fetches asynchronously; wait briefly if empty.
+    for attempt in 0..6 {
+        if !options.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(350));
+        let Ok(polled) = bridge.inspect(&format!("attr-brand-wait-{attempt}")) else {
+            break;
+        };
+        ensure_no_vinted_error(&polled)?;
+        options = extract_brand_options(&polled);
+        filtered = polled;
+    }
+    let _ = filtered;
 
-    let options = extract_brand_options(&filtered);
     let chosen = find_unique_ci(&options, brand)?.clone();
     let _ = bridge.click_id(&chosen.target_id)?;
     let after = bridge.inspect("attr-brand-selected")?;
@@ -515,8 +539,21 @@ fn apply_colors(
     }
     let picks = chooser.choose_colors(&options)?;
     if picks.is_empty() {
+        eprintln!(
+            "workflow: 🎨 Farbe (Jev): unsicher ({} Optionen)",
+            options.len()
+        );
         warnings.push("Farberkennung unsicher; Farben bleiben offen.".into());
     } else {
+        let summary: Vec<String> = picks
+            .iter()
+            .map(|p| format!("{} ({:.0}%)", p.label, p.probability * 100.0))
+            .collect();
+        eprintln!(
+            "workflow: 🎨 Farbe (Jev): {} ({} Optionen)",
+            summary.join(", "),
+            options.len()
+        );
         // Radix popovers can auto-close on focus loss while Jev runs; re-open if needed.
         current = bridge.inspect("attr-color-before-clicks")?;
         ensure_no_vinted_error(&current)?;
@@ -574,6 +611,11 @@ fn apply_condition_with_chooser(
         return Err("Keine Zustands-Optionen im geöffneten Menü gefunden".into());
     }
     let Some(pick) = chooser.choose_condition(&options)? else {
+        let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+        eprintln!(
+            "workflow: 👌 Zustand (Jev): unsicher (Optionen: {})",
+            labels.join(", ")
+        );
         warnings.push("Zustandserkennung unsicher; Zustand bleibt offen.".into());
         if !current.overlays.is_empty() {
             let _ = bridge.press_key("Escape")?;
@@ -581,6 +623,13 @@ fn apply_condition_with_chooser(
         }
         return Ok(None);
     };
+    let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+    eprintln!(
+        "workflow: 👌 Zustand (Jev): {} ({:.0}% | Optionen: {})",
+        pick.label,
+        pick.probability * 100.0,
+        labels.join(", ")
+    );
 
     // Radix popovers can auto-close on focus loss while Jev runs; re-open if needed.
     current = bridge.inspect("attr-condition-before-click")?;
@@ -619,7 +668,7 @@ pub fn apply_attributes_to_bridge(
     let mut warnings = Vec::new();
 
     let brand = match &request.brand {
-        Some(b) => Some(apply_brand(bridge, b)?),
+        Some(b) => Some(apply_brand(bridge, &initial, b)?),
         None => {
             skipped.push("Marke nicht vorgegeben (bleibt offen).".into());
             None

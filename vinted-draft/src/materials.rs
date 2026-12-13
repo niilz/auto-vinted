@@ -328,77 +328,145 @@ fn encode_upload_jpeg(image: &DynamicImage) -> Result<Vec<u8>, Error> {
     Ok(jpeg)
 }
 
+type ScoredMaterials = Vec<(MaterialOption, f64)>;
+
+fn eval_material_chunk(
+    client: &Client,
+    cropped_jpeg: &[u8],
+    chunk: &[MaterialOption],
+    include_readable: bool,
+) -> Result<(Option<f64>, ScoredMaterials), Error> {
+    let image = Image::from_bytes(cropped_jpeg)?;
+    let mut questions = Questions::new();
+    if include_readable {
+        questions = questions.with(
+            "label_readable",
+            Noul::new("Is the fiber-composition text on the garment label in `photo` legible?"),
+        );
+    }
+    for (i, opt) in chunk.iter().enumerate() {
+        questions = questions.with(
+            format!("mat_{i}"),
+            Noul::new(format!(
+                "Does the fiber composition on the garment label in `photo` list \"{}\" as a distinct fiber (matching its German or equivalent foreign name, but excluding different compound materials such as Baumwolle = cotton rather than Wolle/wool, or Kunstleder rather than Leder)?",
+                opt.label
+            )),
+        );
+    }
+
+    let response = client
+        .system_one(json!({ "photo": "img-label-01" }), questions)
+        .model(MODEL)
+        .image("img-label-01", image)
+        .retry(typesafe::RetryPolicy::none())
+        .send()
+        .map_err(|err| format!("Jev-Material-Anfrage fehlgeschlagen: {err}"))?;
+
+    let readable_prob = if include_readable {
+        Some(
+            response
+                .noul("label_readable")
+                .ok_or("Antwort ohne label_readable")?
+                .noul,
+        )
+    } else {
+        None
+    };
+
+    let mut scores = Vec::with_capacity(chunk.len());
+    for (i, opt) in chunk.iter().enumerate() {
+        let qid = format!("mat_{i}");
+        let prob = response
+            .noul(&qid)
+            .ok_or_else(|| format!("Antwort ohne {qid}"))?
+            .noul;
+        scores.push((opt.clone(), prob));
+    }
+    Ok((readable_prob, scores))
+}
+
 fn evaluate_material_batches(
     client: &Client,
     cropped_jpeg: &[u8],
     options: &[MaterialOption],
     warnings: &mut Vec<String>,
 ) -> Result<(bool, f64, Vec<MaterialMatch>, Vec<MaterialMatch>), Error> {
+    let chunks: Vec<&[MaterialOption]> = options.chunks(MAX_MATERIALS_PER_REQUEST).collect();
+    let Some((first_chunk, rest_chunks)) = chunks.split_first() else {
+        return Ok((false, 0.0, Vec::new(), Vec::new()));
+    };
+
+    // Run batch 0 first to gate on `label_readable` before paying for remaining batches.
+    let (first_readable, first_scores) =
+        eval_material_chunk(client, cropped_jpeg, first_chunk, true)?;
+    let readable_prob = first_readable.unwrap_or(0.0);
+    let readable = readable_prob >= CONFIRMED_THRESHOLD;
+    if !readable {
+        return Ok((false, readable_prob, Vec::new(), Vec::new()));
+    }
+
+    // Dispatch all remaining material batches concurrently in scoped threads
+    // while preserving deterministic chunk order.
+    let mut all_scores = first_scores;
+    if !rest_chunks.is_empty() {
+        let rest_results: Vec<Result<Vec<(MaterialOption, f64)>, Error>> =
+            std::thread::scope(|s| {
+                let handles: Vec<_> = rest_chunks
+                    .iter()
+                    .map(|chunk| {
+                        s.spawn(move || {
+                            eval_material_chunk(client, cropped_jpeg, chunk, false)
+                                .map(|(_, scores)| scores)
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| {
+                        h.join()
+                            .map_err(|_| Error::from("Material-Batch-Thread abgebrochen"))?
+                    })
+                    .collect()
+            });
+        for batch in rest_results {
+            all_scores.extend(batch?);
+        }
+    }
+
     let mut selected = Vec::new();
     let mut uncertain = Vec::new();
-    let mut readable = false;
-    let mut readable_prob = 0.0;
-
-    for (batch_idx, chunk) in options.chunks(MAX_MATERIALS_PER_REQUEST).enumerate() {
-        let image = Image::from_bytes(cropped_jpeg)?;
-        let mut questions = Questions::new();
-        if batch_idx == 0 {
-            questions = questions.with(
-                "label_readable",
-                Noul::new("Is the fiber-composition text on the garment label in `photo` legible?"),
-            );
+    for (opt, prob) in all_scores {
+        let entry = MaterialMatch {
+            id: opt.id,
+            label: opt.label.clone(),
+            probability: prob,
+        };
+        if prob >= CONFIRMED_THRESHOLD {
+            selected.push(entry);
+        } else if prob > ABSENT_THRESHOLD {
+            warnings.push(format!(
+                "Material \"{}\" ist unsicher (p={prob:.2}) und wird nicht automatisch gesetzt.",
+                opt.label
+            ));
+            uncertain.push(entry);
         }
-        for (i, opt) in chunk.iter().enumerate() {
-            questions = questions.with(
-                format!("mat_{i}"),
-                Noul::new(format!(
-                    "Does the fiber composition on the garment label in `photo` list \"{}\" as a distinct fiber (matching its German or equivalent foreign name, but excluding different compound materials such as Baumwolle = cotton rather than Wolle/wool, or Kunstleder rather than Leder)?",
-                    opt.label
-                )),
-            );
-        }
+    }
 
-        let response = client
-            .system_one(json!({ "photo": "img-label-01" }), questions)
-            .model(MODEL)
-            .image("img-label-01", image)
-            .retry(typesafe::RetryPolicy::none())
-            .send()
-            .map_err(|err| format!("Jev-Material-Anfrage fehlgeschlagen: {err}"))?;
-
-        if batch_idx == 0 {
-            readable_prob = response
-                .noul("label_readable")
-                .ok_or("Antwort ohne label_readable")?
-                .noul;
-            readable = readable_prob >= CONFIRMED_THRESHOLD;
-            if !readable {
-                // Stop immediately without sending further material batches.
-                return Ok((false, readable_prob, Vec::new(), Vec::new()));
-            }
-        }
-
-        for (i, opt) in chunk.iter().enumerate() {
-            let qid = format!("mat_{i}");
-            let prob = response
-                .noul(&qid)
-                .ok_or_else(|| format!("Antwort ohne {qid}"))?
-                .noul;
-            let entry = MaterialMatch {
-                id: opt.id.clone(),
-                label: opt.label.clone(),
-                probability: prob,
-            };
-            if prob >= CONFIRMED_THRESHOLD {
-                selected.push(entry);
-            } else if prob > ABSENT_THRESHOLD {
-                warnings.push(format!(
-                    "Material \"{}\" ist unsicher (p={prob:.2}) und wird nicht automatisch gesetzt.",
-                    opt.label
-                ));
-                uncertain.push(entry);
-            }
-        }
+    if selected.is_empty() {
+        eprintln!(
+            "workflow: 🧵 Materialien (Jev): kein sicheres Material erkannt ({} geprüft)",
+            options.len()
+        );
+    } else {
+        let summary: Vec<String> = selected
+            .iter()
+            .map(|m| format!("{} ({:.0}%)", m.label, m.probability * 100.0))
+            .collect();
+        eprintln!(
+            "workflow: 🧵 Materialien (Jev): {} ({} Optionen geprüft)",
+            summary.join(", "),
+            options.len()
+        );
     }
 
     Ok((readable, readable_prob, selected, uncertain))

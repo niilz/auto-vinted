@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Vinted Draft Local Bridge
 // @namespace    https://local.auto-vinted
-// @version      0.7.2
+// @version      0.7.3
 // @description  Autonomously executes local vinted-draft DOM commands (photos, text, category & dropdown clicks) on /items/new. Never publishes.
 // @match        https://www.vinted.de/items/new*
 // @grant        GM_xmlhttpRequest
@@ -17,7 +17,7 @@
   const DEFAULT_BRIDGE_URL = "http://127.0.0.1:4720";
   const STORAGE_URL_KEY = "vinted_bridge_url";
   const PANEL_ID = "vinted-draft-bridge-panel";
-  const POLL_ACTIVE_MS = 650;
+  const POLL_ACTIVE_MS = 200;
   const POLL_OFFLINE_MS = 2000;
   const SETTLE_AFTER_CLICK_MS = 450;
   const SETTLE_AFTER_TEXT_MS = 150;

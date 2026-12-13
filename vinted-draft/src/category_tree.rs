@@ -316,9 +316,16 @@ pub fn select_category_tree(
                         config.root_category
                     )
                 })?;
+            eprintln!("workflow: 🗂 Kategorie Ebene 0: {} (fest)", root.label);
             (root.clone(), "fixed_root".to_owned(), None, None)
         } else {
+            let opt_preview: Vec<&str> = options.iter().take(6).map(|o| o.label.as_str()).collect();
+            let suffix = if options.len() > 6 { ", …" } else { "" };
             let Some(pick) = chooser.choose(&path, &options)? else {
+                eprintln!(
+                    "workflow: 🗂 Kategorie Ebene {level}: unsicher (Optionen: {}{suffix})",
+                    opt_preview.join(", ")
+                );
                 return Err(format!(
                     "Jev-Kategorieauswahl auf Ebene {} (unter \"{}\") ist unsicher; Abbruch ohne Klick.",
                     level,
@@ -335,6 +342,12 @@ pub fn select_category_tree(
                         pick.label
                     )
                 })?;
+            eprintln!(
+                "workflow: 🗂 Kategorie Ebene {level}: {} ({:.0}% | Optionen: {}{suffix})",
+                matched.label,
+                pick.choice_probability * 100.0,
+                opt_preview.join(", ")
+            );
             (
                 matched.clone(),
                 "jev".to_owned(),

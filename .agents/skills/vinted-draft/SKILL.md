@@ -42,6 +42,8 @@ Wenn der JSON-Report `pending_measurements` enthält:
 2. Lies vom gelben (X) und cyanfarbenen (Y) Original-Pixel-Gitter ab:
    - 2 eindeutig lesbare Zollstock-Striche (`ruler_marks`, z. B. `10 cm` und `60 cm`),
    - Start- und Endpunkt (`from`, `to`) für jedes Feld in `required_fields`.
+   - **Wichtig:** Bei flach liegenden Kleidungsstücken (Vorderansicht) dürfen symmetrische Außenmaße wie `Schulterweite`, `Länge`, `Brustweite` oder `Bundweite` selbstverständlich direkt an der Vorderansicht abgelesen werden — auch wenn der Vinted-Ratgeber „an der Rückseite“ formuliert. Brich deswegen niemals die Messung ab.
+   - **Länge bei Oberteilen (HPS):** Starte die `Länge`-Linie immer am **höchsten Punkt neben dem Kragen (Schulter-Kragen-Übergang / HPS)** bis zum unteren Saum — **nicht** in der tieferen Mitte des vorderen Halsausschnitts!
 3. Schreibe das JSON nach `../tmp/measure-input.json`, berechne die Maße deterministisch in Rust und trage sie verifiziert ein:
 
 ```sh
@@ -51,9 +53,11 @@ Wenn der JSON-Report `pending_measurements` enthält:
 ./target/debug/vinted-draft bridge-exec auto-measurements --report ../tmp/measure-report.json
 ```
 
-## 5. Offene Felder melden & gezielt nachziehen
-- Melde dem Nutzer die eingetragenen Felder, das Kontrollbild (`../tmp/measure-overlay.png`) und alle `warnings` (z. B. fehlende Größe oder unsicherer Zustand).
-- Nachgereichte Angaben gezielt per atomarem Befehl ergänzen (ohne Neustart):
-  - `bridge-exec auto-attributes --size <Größe> --condition "<Zustand>"`
-  - `bridge-exec package-size <Klein|Mittel|Groß>`
-  - optional auf Wunsch: `bridge-exec save-draft`
+## 5. Alle übrigen Felder selbständig befüllen & klar kennzeichnen
+- Lasse keine Pflichtfelder leer, nur weil ein Etikett fehlt oder Jev unsicher war — trage selbständig den plausibelsten Best-Guess über `vinted_update_attributes` ein:
+  - **Marke:** Falls auf den Fotos lesbar (z. B. Nacken- oder Materialetikett), direkt setzen.
+  - **Größe:** Falls kein scharfes Größen-Etikett vorhanden ist, leite eine plausible Standardgröße aus den gemessenen cm-Werten ab (z. B. Herren-Oberteil ~42 cm Schulter / ~68 cm Länge → `M`) und trage sie ein.
+  - **Zustand:** Wenn auf den Fotos keine Mängel sichtbar sind und Jev unsicher blieb, setze `"Sehr gut"` (bei erkennbaren Gebrauchsspuren `"Gut"`).
+  - **Paketgröße:** Falls noch nicht gesetzt, wähle eine passende im DOM vorhandene Größe (z. B. `"Klein"` für leichte Shirts/Tops falls verfügbar, sonst `"Mittel"`).
+- Liste am Ende in deiner Abschlussmeldung übersichtlich **alle eingetragenen Felder** + das Kontrollbild (`overlay_path`) auf und markiere geschätzte Felder deutlich mit **`(geschätzt – bitte prüfen)`**, sodass der Nutzer den Entwurf nur noch kurz kontrollieren muss.
+- Falls der Nutzer danach noch Korrekturen nennt, ziehe nur diese per `vinted_update_attributes` nach (optional `save_draft: true` auf Wunsch).

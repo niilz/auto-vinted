@@ -7,7 +7,8 @@ use vinted_draft::attributes::{ConditionChooser, ConditionPick, DomOption};
 use vinted_draft::bridge::DomSnapshot;
 use vinted_draft::labels::{BrandSizeReport, LabelMatch};
 use vinted_draft::workflow::{
-    DraftWorkflowRequest, GridExportContext, LabelResolver, WorkflowBridge, WorkflowHooks,
+    DraftWorkflowRequest, GridExportContext, JevPackageSizeChooser, LabelResolver,
+    PackageSizeChooser, PackageSizeOption, PackageSizePick, WorkflowBridge, WorkflowHooks,
     extract_package_sizes, extract_uploaded_photo_count, run_draft_workflow, save_draft_on_bridge,
     select_package_size_on_bridge, upload_photos_to_bridge,
 };
@@ -367,4 +368,128 @@ fn workflow_exports_rust_measurement_grids_and_guide_when_no_provider_given() {
     assert_eq!(pending.grid_images.len(), 3);
     assert!(PathBuf::from(&pending.grid_images[0].path).is_file());
     assert!(PathBuf::from(&pending.grid_images[2].path).is_file());
+}
+
+#[test]
+fn workflow_selects_package_size_via_chooser_and_jev_chooser_bundles_one_call() {
+    struct FakePkgChooser;
+    impl PackageSizeChooser for FakePkgChooser {
+        fn choose_package_size(
+            &mut self,
+            options: &[PackageSizeOption],
+            _info_notes: &[String],
+        ) -> Result<Option<PackageSizePick>, Error> {
+            assert_eq!(options.len(), 2);
+            assert!(options[0].description.contains("Schuhkarton"));
+            Ok(Some(PackageSizePick {
+                target_id: options[0].target_id.clone(),
+                label: options[0].label.clone(),
+                probability: 0.91,
+            }))
+        }
+    }
+
+    let pkg_dom = snap_with_buttons(
+        "https://www.vinted.de/items/new",
+        json!([
+            {
+                "data_testid": "2-package-size--cell",
+                "label": "MittelFür Artikel, die in einen Schuhkarton passen.Infos zu Größen und Entschädigungen"
+            },
+            {
+                "data_testid": "3-package-size--cell",
+                "label": "GroßFür Artikel, die in einen Umzugskarton passen.Infos zu Größen und Entschädigungen"
+            }
+        ]),
+    );
+    let mut bridge = FakeWorkflowBridge::new(vec![pkg_dom.clone(), pkg_dom]);
+    let mut pkg_chooser = FakePkgChooser;
+    type NoMatFn = fn(
+        &[vinted_draft::materials::MaterialOption],
+    ) -> Result<vinted_draft::materials::MaterialAnalysis, Error>;
+
+    let report = run_draft_workflow::<NoMatFn>(
+        &mut bridge,
+        WorkflowHooks {
+            package_size_chooser: Some(&mut pkg_chooser),
+            ..WorkflowHooks::default()
+        },
+        None,
+        &DraftWorkflowRequest::default(),
+    )
+    .unwrap();
+
+    assert_eq!(report.package_size.as_deref(), Some("Mittel"));
+    assert_eq!(bridge.actions, vec!["click:2-package-size--cell"]);
+
+    // Verify JevPackageSizeChooser sends 1 bundled Noul+Choice request.
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tmp");
+    std::fs::create_dir_all(&base).unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("jev-pkg-")
+        .tempdir_in(base)
+        .unwrap();
+    let photo = dir.path().join("shirt.jpg");
+    image::RgbImage::from_fn(400, 400, |_, _| image::Rgb([60, 80, 60]))
+        .save(&photo)
+        .unwrap();
+
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let client = typesafe::Client::builder()
+        .base_url(format!("http://{}", server.server_addr()))
+        .api_key("offline-only")
+        .retry(typesafe::RetryPolicy::none())
+        .build_blocking()
+        .unwrap();
+
+    let handle = std::thread::spawn(move || {
+        let mut req = server
+            .recv_timeout(std::time::Duration::from_secs(8))
+            .unwrap()
+            .expect("missing SDK request");
+        let body: serde_json::Value = serde_json::from_reader(req.as_reader()).unwrap();
+        assert_eq!(body["questions"]["fits"]["type"], "noul");
+        assert_eq!(body["questions"]["package_size"]["type"], "choice");
+        let resp = json!({
+            "model": "jev-1.14.0",
+            "usage": {"input_tokens": 20, "output_tokens": 10},
+            "answers": {
+                "fits": {"type": "noul", "noul": 0.92},
+                "package_size": {
+                    "type": "choice",
+                    "choice": "Mittel",
+                    "probabilities": {"Mittel": 0.88, "Groß": 0.12},
+                    "confidence": 0.88
+                }
+            }
+        })
+        .to_string();
+        let header = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
+        req.respond(tiny_http::Response::from_string(resp).with_header(header))
+            .unwrap();
+    });
+
+    let mut jev_pkg = JevPackageSizeChooser::new(&client, &photo).unwrap();
+    let pick = jev_pkg
+        .choose_package_size(
+            &[
+                PackageSizeOption {
+                    target_id: "2-package-size--cell".into(),
+                    label: "Mittel".into(),
+                    description: "Für Artikel, die in einen Schuhkarton passen.".into(),
+                },
+                PackageSizeOption {
+                    target_id: "3-package-size--cell".into(),
+                    label: "Groß".into(),
+                    description: "Für Artikel, die in einen Umzugskarton passen.".into(),
+                },
+            ],
+            &["Mittel: bis 1 kg, Schuhkarton-Größe".into()],
+        )
+        .unwrap()
+        .unwrap();
+    handle.join().unwrap();
+
+    assert_eq!(pick.target_id, "2-package-size--cell");
+    assert_eq!(pick.label, "Mittel");
 }

@@ -80,6 +80,7 @@ struct GuiFillArgs {
 }
 
 struct BridgeArgs {
+    debug_snapshots: bool,
     plan_path: Option<PathBuf>,
     addr: String,
     out_dir: PathBuf,
@@ -210,12 +211,17 @@ fn parse_gui_fill_args(args: &[OsString]) -> Result<GuiFillArgs, Error> {
 }
 
 fn parse_bridge_args(args: &[OsString]) -> Result<BridgeArgs, Error> {
+    let mut debug_snapshots = false;
     let mut plan_path = None;
     let mut addr = DEFAULT_BRIDGE_ADDR.to_owned();
     let mut out_dir = PathBuf::from("../tmp/vinted-dom");
 
     let mut rest = args[1..].iter();
     while let Some(flag) = rest.next() {
+        if flag == "--debug-snapshots" {
+            debug_snapshots = true;
+            continue;
+        }
         let value = rest.next().ok_or(USAGE)?;
         match flag.to_str() {
             Some("--plan") => plan_path = Some(PathBuf::from(value)),
@@ -226,6 +232,7 @@ fn parse_bridge_args(args: &[OsString]) -> Result<BridgeArgs, Error> {
     }
 
     Ok(BridgeArgs {
+        debug_snapshots,
         plan_path,
         addr,
         out_dir,
@@ -341,6 +348,7 @@ fn run_bridge(args: &[OsString]) -> Result<(), Error> {
     };
     let server = BridgeServer::bind(BridgeConfig {
         token: SessionToken::generate()?,
+        debug_snapshots: parsed.debug_snapshots,
         addr: parsed.addr,
         plan,
         out_dir: parsed.out_dir.clone(),

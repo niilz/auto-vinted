@@ -19,7 +19,6 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, VecDeque},
     fs::{self, File},
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
@@ -38,7 +37,8 @@ const BRIDGE_MARKER_VALUE: &str = "1";
 const ALLOWED_ORIGIN: &str = "https://www.vinted.de";
 // 12 MiB accommodates base64-encoded garment photos while bounding memory usage.
 const MAX_BODY_BYTES: usize = 12 * 1024 * 1024;
-const MAX_COMPLETED_RESULTS: usize = 128;
+mod queue;
+use queue::CommandQueue;
 const CLIENT_POLL_INTERVAL: Duration = Duration::from_millis(80);
 const CLIENT_SOCKET_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -51,6 +51,7 @@ const FORBIDDEN_PUBLISH_TARGETS: &[&str] = &[
 
 pub struct BridgeConfig {
     pub token: SessionToken,
+    pub debug_snapshots: bool,
     pub addr: String,
     pub plan: DraftPlan,
     pub out_dir: PathBuf,
@@ -120,61 +121,6 @@ pub struct CommandOutcome {
     pub snapshot: Option<DomSnapshot>,
 }
 
-struct CommandQueue {
-    next_id: u64,
-    pending: VecDeque<QueuedCommand>,
-    active_ids: BTreeSet<u64>,
-    completed: VecDeque<CommandOutcome>,
-}
-
-impl CommandQueue {
-    fn new() -> Self {
-        Self {
-            next_id: 1,
-            pending: VecDeque::new(),
-            active_ids: BTreeSet::new(),
-            completed: VecDeque::new(),
-        }
-    }
-
-    fn enqueue(&mut self, command: BrowserCommand) -> u64 {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.active_ids.insert(id);
-        self.pending.push_back(QueuedCommand { id, command });
-        id
-    }
-
-    fn pop_next(&mut self) -> Option<QueuedCommand> {
-        self.pending.pop_front()
-    }
-
-    fn record_result(&mut self, outcome: CommandOutcome) {
-        self.active_ids.remove(&outcome.id);
-        if self.completed.len() >= MAX_COMPLETED_RESULTS {
-            self.completed.pop_front();
-        }
-        self.completed.push_back(outcome);
-    }
-
-    fn lookup(&self, id: u64) -> Option<Value> {
-        if let Some(done) = self.completed.iter().find(|r| r.id == id) {
-            return Some(json!({
-                "id": id,
-                "status": "done",
-                "result": done,
-            }));
-        }
-        if self.active_ids.contains(&id) {
-            return Some(json!({
-                "id": id,
-                "status": "pending",
-            }));
-        }
-        None
-    }
-}
-
 pub fn validate_command(cmd: &BrowserCommand) -> Result<(), &'static str> {
     if let BrowserCommand::Click { target, .. } = cmd {
         let normalized = target.trim().to_lowercase();
@@ -205,7 +151,7 @@ impl BridgeServer {
             server,
             local_addr,
             config,
-            queue: Mutex::new(CommandQueue::new()),
+            queue: Mutex::new(CommandQueue::default()),
         })
     }
 
@@ -248,6 +194,25 @@ impl BridgeServer {
         }
 
         let url = req.url().to_owned();
+        if matches!(
+            url.as_str(),
+            "/commands/next" | "/commands/result" | "/dom" | "/plan"
+        ) {
+            let tab = req
+                .headers()
+                .iter()
+                .find(|h| h.field.equiv("X-Vinted-Tab"))
+                .map_or("", |h| h.value.as_str());
+            if !self
+                .queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .accepts_tab(tab)
+            {
+                respond_json(req, 409, &json!({"error":"wrong_tab"}));
+                return;
+            }
+        }
         match (req.method(), url.as_str()) {
             (&Method::Get, "/health") => respond_json(
                 req,
@@ -274,6 +239,10 @@ impl BridgeServer {
                 return;
             }
         };
+        if !self.config.debug_snapshots {
+            respond_json(req, 200, &json!({"saved":null}));
+            return;
+        }
         match save_snapshot_file(&self.config.out_dir, &snapshot) {
             Ok(filename) => respond_json(
                 req,
@@ -301,11 +270,21 @@ impl BridgeServer {
             respond_json(req, 422, &json!({"error": code}));
             return;
         }
-        let id = self
+        let ttl = req
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv("X-Vinted-TTL-Ms"))
+            .and_then(|h| h.value.as_str().parse().ok())
+            .unwrap_or(15000);
+        let Some(id) = self
             .queue
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .enqueue(cmd);
+            .enqueue(cmd, Duration::from_millis(ttl))
+        else {
+            respond_json(req, 429, &json!({"error":"busy"}));
+            return;
+        };
         respond_json(req, 202, &json!({"id": id, "status": "pending"}));
     }
 
@@ -331,21 +310,18 @@ impl BridgeServer {
                 return;
             }
         };
-        let saved = outcome
+        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(done) = queue.record_result(outcome) else {
+            respond_json(req, 409, &json!({"error":"not_in_flight"}));
+            return;
+        };
+        let saved = done
             .snapshot
             .as_ref()
+            .filter(|_| self.config.debug_snapshots)
             .and_then(|snap| save_snapshot_file(&self.config.out_dir, snap).ok());
-        eprintln!(
-            "command-result id={} ok={} detail={} saved={}",
-            outcome.id,
-            outcome.ok,
-            outcome.detail,
-            saved.as_deref().unwrap_or("-")
-        );
-        self.queue
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .record_result(outcome);
+        eprintln!("command-result id={} ok={}", done.id, done.ok);
+        drop(queue);
         respond_json(req, 200, &json!({"ok": true, "saved": saved}));
     }
 
@@ -383,7 +359,7 @@ impl BridgeClient {
     pub fn exec(&self, cmd: &BrowserCommand, timeout: Duration) -> Result<CommandOutcome, Error> {
         validate_command(cmd)?;
         let payload = serde_json::to_string(cmd)?;
-        let (status, body) = self.request("POST", "/commands", Some(&payload))?;
+        let (status, body) = self.request("POST", "/commands", Some(&payload), timeout)?;
         if status != 202 {
             return Err(format!("Bridge lehnte Befehl ab (HTTP {status}): {body}").into());
         }
@@ -409,7 +385,7 @@ impl BridgeClient {
         let deadline = started + timeout;
         let poll_path = format!("/commands/{id}");
         while Instant::now() < deadline {
-            let (poll_status, poll_body) = self.request("GET", &poll_path, None)?;
+            let (poll_status, poll_body) = self.request("GET", &poll_path, None, timeout)?;
             if poll_status == 200 {
                 let val: Value = serde_json::from_str(&poll_body)?;
                 if val["status"] == "done" {
@@ -455,6 +431,7 @@ impl BridgeClient {
         method: &str,
         path: &str,
         body: Option<&str>,
+        timeout: Duration,
     ) -> Result<(u16, String), Error> {
         let mut stream = TcpStream::connect_timeout(&self.host_port, CLIENT_SOCKET_TIMEOUT)?;
         stream.set_read_timeout(Some(CLIENT_SOCKET_TIMEOUT))?;
@@ -467,9 +444,10 @@ impl BridgeClient {
             ""
         };
         let raw_req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\n{BRIDGE_MARKER_HEADER}: {BRIDGE_MARKER_VALUE}\r\nX-Vinted-Token: {}\r\nConnection: close\r\n{content_type}Content-Length: {}\r\n\r\n{payload}",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\n{BRIDGE_MARKER_HEADER}: {BRIDGE_MARKER_VALUE}\r\nX-Vinted-Token: {}\r\nX-Vinted-TTL-Ms: {}\r\nConnection: close\r\n{content_type}Content-Length: {}\r\n\r\n{payload}",
             self.host_port,
             self.token.header(),
+            timeout.as_millis(),
             payload.len()
         );
         stream.write_all(raw_req.as_bytes())?;

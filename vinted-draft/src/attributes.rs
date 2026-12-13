@@ -5,7 +5,7 @@
 //! intentionally left open and reported in `skipped` rather than guessed.
 
 use crate::analysis::MODEL;
-use crate::bridge::{BridgeClient, BrowserCommand, DomSnapshot};
+use crate::bridge::DomSnapshot;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, time::Duration};
 use typesafe::{Choice, Noul, Questions, json};
@@ -64,53 +64,6 @@ pub trait AttributeBridge {
     fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error>;
     fn set_text(&mut self, target: &str, value: &str) -> Result<DomSnapshot, Error>;
     fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error>;
-}
-
-pub struct LiveAttributeBridge<'a> {
-    client: &'a BridgeClient,
-    timeout: Duration,
-}
-
-impl<'a> LiveAttributeBridge<'a> {
-    pub fn new(client: &'a BridgeClient, timeout: Duration) -> Self {
-        Self { client, timeout }
-    }
-
-    fn exec_checked(&self, cmd: &BrowserCommand) -> Result<DomSnapshot, Error> {
-        let outcome = self.client.exec(cmd, self.timeout)?;
-        if !outcome.ok {
-            return Err(outcome.detail.into());
-        }
-        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
-    }
-}
-
-impl AttributeBridge for LiveAttributeBridge<'_> {
-    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error> {
-        self.exec_checked(&BrowserCommand::InspectDom {
-            note: note.to_owned(),
-        })
-    }
-
-    fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error> {
-        self.exec_checked(&BrowserCommand::Click {
-            target: target.to_owned(),
-            exact: true,
-        })
-    }
-
-    fn set_text(&mut self, target: &str, value: &str) -> Result<DomSnapshot, Error> {
-        self.exec_checked(&BrowserCommand::SetText {
-            target: target.to_owned(),
-            value: value.to_owned(),
-        })
-    }
-
-    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error> {
-        self.exec_checked(&BrowserCommand::PressKey {
-            key: key.to_owned(),
-        })
-    }
 }
 
 pub trait ColorChooser {

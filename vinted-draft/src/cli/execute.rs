@@ -6,7 +6,8 @@ pub(super) fn run(connection: args::Connection, action: ExecAction) -> Result<()
     let client = BridgeClient::new(url, SessionToken::load()?)?;
     if let ExecAction::AutoCategory { photo, root } = action {
         let jev_client = build_jev_client()?;
-        let mut live_bridge = LiveCategoryBridge::new(&client, timeout);
+        let mut live = LiveWorkflowBridge::new(&client, timeout);
+        let mut live_bridge = BridgeAdapter(&mut live);
         let mut chooser = JevCategoryChooser::new(&jev_client, &photo)?;
         let report = select_category_tree(
             &mut live_bridge,
@@ -26,7 +27,8 @@ pub(super) fn run(connection: args::Connection, action: ExecAction) -> Result<()
     } = action
     {
         let jev_client = build_jev_client()?;
-        let mut live_bridge = LiveMaterialBridge::new(&client, timeout);
+        let mut live = LiveWorkflowBridge::new(&client, timeout);
+        let mut live_bridge = BridgeAdapter(&mut live);
         let config = MaterialOptionsConfig {
             max_selections,
             crop_out,
@@ -49,7 +51,8 @@ pub(super) fn run(connection: args::Connection, action: ExecAction) -> Result<()
             size,
             condition,
         };
-        let mut live_bridge = LiveAttributeBridge::new(&client, timeout);
+        let mut live = LiveWorkflowBridge::new(&client, timeout);
+        let mut live_bridge = BridgeAdapter(&mut live);
         let report = if let Some(photo_path) = photo {
             let jev_client = build_jev_client()?;
             let mut color_chooser = JevColorChooser::new(&jev_client, &photo_path)?;
@@ -162,7 +165,7 @@ pub(super) fn run(connection: args::Connection, action: ExecAction) -> Result<()
 }
 
 fn collect_live_labels(
-    bridge: &mut LiveAttributeBridge<'_>,
+    bridge: &mut impl AttributeBridge,
     trigger: &str,
     extract: fn(&DomSnapshot) -> Vec<vinted_draft::attributes::DomOption>,
 ) -> Result<Vec<String>, Error> {
@@ -184,7 +187,8 @@ fn run_auto_labels(
     config: &LabelDetectConfig,
 ) -> Result<(), Error> {
     let jev_client = build_jev_client()?;
-    let mut bridge = LiveAttributeBridge::new(client, timeout);
+    let mut live = LiveWorkflowBridge::new(client, timeout);
+    let mut bridge = BridgeAdapter(&mut live);
 
     let size_options = collect_live_labels(&mut bridge, SIZE_TRIGGER_TESTID, extract_size_options)?;
     let mut brand_candidates =
@@ -233,7 +237,8 @@ fn run_auto_measurements(
     report_path: Option<&Path>,
     overrides: &BTreeMap<String, f64>,
 ) -> Result<(), Error> {
-    let mut bridge = LiveAttributeBridge::new(client, timeout);
+    let mut live = LiveWorkflowBridge::new(client, timeout);
+    let mut bridge = BridgeAdapter(&mut live);
     if inspect_only {
         let dom = bridge.inspect("auto-measurements-inspect")?;
         let fields = extract_measurement_fields(&dom);

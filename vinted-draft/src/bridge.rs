@@ -81,6 +81,29 @@ pub struct DomSnapshot {
     pub modal_images: Vec<Value>,
 }
 
+/// Typed view of the live form. Keep unknown DOM fields in the transport for diagnostics.
+#[derive(Debug)]
+pub struct FormControl<'a> {
+    pub id: &'a str,
+    pub value: &'a str,
+    pub input_type: &'a str,
+}
+impl DomSnapshot {
+    pub fn is_draft_page(&self) -> bool {
+        self.url.split(['?', '#']).next() == Some("https://www.vinted.de/items/new")
+    }
+    pub fn controls(&self) -> impl Iterator<Item = FormControl<'_>> {
+        self.fields.iter().map(|field| FormControl {
+            id: field["data_testid"]
+                .as_str()
+                .or_else(|| field["id"].as_str())
+                .unwrap_or_default(),
+            value: field["value"].as_str().unwrap_or_default().trim(),
+            input_type: field["input_type"].as_str().unwrap_or_default(),
+        })
+    }
+}
+
 /// Remote DOM operation executed by the Violentmonkey userscript in Firefox.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -431,6 +454,9 @@ impl BridgeClient {
                         json!({"event":"bridge.completed", "command_id":id,"op":op,"ok":outcome.ok,"elapsed_ms":started.elapsed().as_millis()})
                     );
                     if let Some(snapshot) = &outcome.snapshot {
+                        if !snapshot.is_draft_page() {
+                            return Err("Browser hat das Entwurfsformular verlassen".into());
+                        }
                         eprintln!("{}", crate::category::snapshot_log(snapshot, id));
                     }
                     return Ok(outcome);

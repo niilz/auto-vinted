@@ -226,120 +226,22 @@ pub trait WorkflowBridge {
     fn attach_photo(&mut self, path: &Path) -> Result<DomSnapshot, Error>;
 }
 
-pub struct LiveWorkflowBridge<'a> {
-    client: &'a BridgeClient,
-    timeout: Duration,
-}
-
-impl<'a> LiveWorkflowBridge<'a> {
-    pub fn new(client: &'a BridgeClient, timeout: Duration) -> Self {
-        Self { client, timeout }
-    }
-
-    fn exec_checked(&self, cmd: &BrowserCommand) -> Result<DomSnapshot, Error> {
-        let outcome = self.client.exec(cmd, self.timeout)?;
-        if !outcome.ok {
-            return Err(outcome.detail.into());
-        }
-        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
-    }
-}
-
-impl WorkflowBridge for LiveWorkflowBridge<'_> {
-    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error> {
-        self.exec_checked(&BrowserCommand::InspectDom {
-            note: note.to_owned(),
-        })
-    }
-
-    fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error> {
-        self.exec_checked(&BrowserCommand::Click {
-            target: target.to_owned(),
-            exact: true,
-        })
-    }
-
-    fn try_click_text(&mut self, target: &str) -> Option<DomSnapshot> {
-        self.exec_checked(&BrowserCommand::Click {
-            target: target.to_owned(),
-            exact: false,
-        })
-        .ok()
-    }
-
-    fn set_text(&mut self, target: &str, value: &str) -> Result<DomSnapshot, Error> {
-        self.exec_checked(&BrowserCommand::SetText {
-            target: target.to_owned(),
-            value: value.to_owned(),
-        })
-    }
-
-    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error> {
-        self.exec_checked(&BrowserCommand::PressKey {
-            key: key.to_owned(),
-        })
-    }
-
-    fn attach_photo(&mut self, path: &Path) -> Result<DomSnapshot, Error> {
-        let outcome = self.client.attach_photo_file(path, self.timeout)?;
-        if !outcome.ok {
-            return Err(outcome.detail.into());
-        }
-        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
-    }
-}
-
-struct BridgeAdapter<'a, B: WorkflowBridge + ?Sized>(&'a mut B);
-
-impl<B: WorkflowBridge + ?Sized> CategoryBridge for BridgeAdapter<'_, B> {
-    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error> {
-        self.0.inspect(note)
-    }
-    fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error> {
-        self.0.click_id(target)
-    }
-}
-
-impl<B: WorkflowBridge + ?Sized> MaterialBridge for BridgeAdapter<'_, B> {
-    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error> {
-        self.0.inspect(note)
-    }
-    fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error> {
-        self.0.click_id(target)
-    }
-    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error> {
-        self.0.press_key(key)
-    }
-}
-
-impl<B: WorkflowBridge + ?Sized> AttributeBridge for BridgeAdapter<'_, B> {
-    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error> {
-        self.0.inspect(note)
-    }
-    fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error> {
-        self.0.click_id(target)
-    }
-    fn set_text(&mut self, target: &str, value: &str) -> Result<DomSnapshot, Error> {
-        self.0.set_text(target, value)
-    }
-    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error> {
-        self.0.press_key(key)
-    }
-}
+mod browser;
+pub use browser::{BridgeAdapter, LiveWorkflowBridge};
 
 pub fn check_empty_form(dom: &DomSnapshot) -> Result<(), Error> {
     ensure_no_vinted_error(dom)?;
-    if dom.url.split(['?', '#']).next() != Some("https://www.vinted.de/items/new") {
+    if !dom.is_draft_page() {
         return Err(WorkflowError::WrongPage.into());
     }
     if extract_uploaded_photo_count(dom) > 0
-        || dom.fields.iter().any(|field| {
-            let id = field["data_testid"].as_str().unwrap_or_default();
-            let value = field["value"].as_str().unwrap_or_default().trim();
+        || dom.controls().any(|field| {
+            let id = field.id;
+            let value = field.value;
             !value.is_empty()
                 && (matches!(id, TITLE_TESTID | DESCRIPTION_TESTID | PRICE_TESTID)
                     || id.starts_with("measurement-")
-                    || (field["input_type"] == "file" && value != "0 files"))
+                    || (field.input_type == "file" && value != "0 files"))
         })
     {
         return Err(WorkflowError::Occupied.into());

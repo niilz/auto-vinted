@@ -34,7 +34,18 @@ use std::{
 };
 use typesafe::{Choice, Image, Noul, Questions, blocking::Client, json};
 
+use crate::session::{DraftSession, DraftState};
 type Error = Box<dyn std::error::Error + Send + Sync>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum WorkflowError {
+    #[error("Kein neues Vinted-Formular geöffnet")]
+    WrongPage,
+    #[error("Vinted-Formular ist nicht leer. Bitte vorhandene Eingaben prüfen.")]
+    Occupied,
+    #[error("Fotoanzahl weicht vom erwarteten Upload ab")]
+    UnexpectedPhotos,
+}
 
 const PACKAGE_SIZE_INFO_LINK_TEXT: &str = "Infos zu Größen und Entschädigungen";
 const PACKAGE_SIZE_CONFIRMED_THRESHOLD: f64 = 0.7;
@@ -198,6 +209,8 @@ pub struct PendingMeasurements {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DraftWorkflowReport {
+    pub state: DraftState,
+    pub session_dir: Option<PathBuf>,
     pub photos_uploaded: usize,
     pub text_fields_filled: Vec<String>,
     pub category: Option<CategorySelectionReport>,
@@ -326,6 +339,26 @@ impl<B: WorkflowBridge + ?Sized> AttributeBridge for BridgeAdapter<'_, B> {
     }
 }
 
+pub fn check_empty_form(dom: &DomSnapshot) -> Result<(), Error> {
+    ensure_no_vinted_error(dom)?;
+    if dom.url.split(['?', '#']).next() != Some("https://www.vinted.de/items/new") {
+        return Err(WorkflowError::WrongPage.into());
+    }
+    if extract_uploaded_photo_count(dom) > 0
+        || dom.fields.iter().any(|field| {
+            let id = field["data_testid"].as_str().unwrap_or_default();
+            let value = field["value"].as_str().unwrap_or_default().trim();
+            !value.is_empty()
+                && (matches!(id, TITLE_TESTID | DESCRIPTION_TESTID | PRICE_TESTID)
+                    || id.starts_with("measurement-")
+                    || (field["input_type"] == "file" && value != "0 files"))
+        })
+    {
+        return Err(WorkflowError::Occupied.into());
+    }
+    Ok(())
+}
+
 fn ensure_no_vinted_error(dom: &DomSnapshot) -> Result<(), &'static str> {
     let has_reload = dom.buttons.iter().any(|b| b["label"] == "Seite neu laden");
     let has_banner = dom.open_options.iter().any(|o| {
@@ -403,14 +436,14 @@ pub fn upload_photos_to_bridge(
     if photos.is_empty() {
         return Ok(0);
     }
-    let mut current = bridge.inspect("workflow-photos-start")?;
-    ensure_no_vinted_error(&current)?;
-    let mut count = extract_uploaded_photo_count(&current);
+    let current = bridge.inspect("workflow-photos-start")?;
+    check_empty_form(&current)?;
+    let mut count = 0;
     let mut uploaded = 0usize;
 
     for photo in photos {
         let _ = bridge.attach_photo(photo)?;
-        let mut after = bridge.inspect("workflow-photo-after")?;
+        let after = bridge.inspect("workflow-photo-after")?;
         ensure_no_vinted_error(&after)?;
         let mut next_count = extract_uploaded_photo_count(&after);
         // Vinted's React grid can take 1-3 s after DataTransfer drop to render
@@ -420,12 +453,9 @@ pub fn upload_photos_to_bridge(
                 break;
             }
             std::thread::sleep(Duration::from_millis(400));
-            let Ok(polled) = bridge.inspect(&format!("workflow-photo-wait-{attempt}")) else {
-                break;
-            };
+            let polled = bridge.inspect(&format!("workflow-photo-wait-{attempt}"))?;
             ensure_no_vinted_error(&polled)?;
             next_count = extract_uploaded_photo_count(&polled);
-            after = polled;
         }
         if next_count <= count {
             return Err(format!(
@@ -434,11 +464,12 @@ pub fn upload_photos_to_bridge(
             )
             .into());
         }
+        if next_count != count + 1 {
+            return Err(WorkflowError::UnexpectedPhotos.into());
+        }
         count = next_count;
         uploaded += 1;
-        current = after;
     }
-    let _ = current;
     Ok(uploaded)
 }
 
@@ -472,6 +503,7 @@ pub trait LabelResolver {
 /// Optional AI/measurement hooks injected into `run_draft_workflow`.
 #[derive(Default)]
 pub struct WorkflowHooks<'a> {
+    pub session: Option<&'a mut DraftSession>,
     pub category_chooser: Option<&'a mut dyn CategoryChooser>,
     pub color_chooser: Option<&'a mut dyn ColorChooser>,
     pub condition_chooser: Option<&'a mut dyn ConditionChooser>,
@@ -601,7 +633,19 @@ where
     F: FnMut(&[MaterialOption]) -> Result<MaterialAnalysis, Error>,
 {
     let mut warnings = Vec::new();
+    let mut session = hooks.session;
+    if let Some(run) = session.as_deref_mut() {
+        run.advance(DraftState::Uploading)?;
+    }
+    if request.photos.is_empty()
+        && (request.title.is_some() || request.description.is_some() || request.price.is_some())
+    {
+        check_empty_form(&bridge.inspect("workflow-text-start")?)?;
+    }
     let photos_uploaded = upload_photos_to_bridge(bridge, &request.photos)?;
+    if let Some(run) = session.as_deref_mut() {
+        run.advance(DraftState::Filling)?;
+    }
     if photos_uploaded > 0 {
         eprintln!("workflow: 📷 {photos_uploaded} Foto(s) hochgeladen & verifiziert");
     }
@@ -752,7 +796,19 @@ where
         None
     };
 
+    let state = if pending_measurements.is_some()
+        || measurements.as_ref().is_some_and(|m| !m.missing.is_empty())
+    {
+        DraftState::AwaitingMeasurements
+    } else {
+        DraftState::AwaitingReview
+    };
+    if let Some(run) = session.as_deref_mut() {
+        run.advance(state)?;
+    }
     Ok(DraftWorkflowReport {
+        session_dir: session.map(|s| s.dir().to_owned()),
+        state,
         photos_uploaded,
         text_fields_filled,
         category,

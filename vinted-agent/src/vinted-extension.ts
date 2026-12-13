@@ -26,7 +26,7 @@ export interface VintedExtensionOptions {
   /** Repository root containing `vinted-draft/` and `.agents/skills/`. */
   repoRoot: string;
   photos?: readonly string[];
-  /** Directory for temporary measure input/report/overlay artifacts (defaults to `<repoRoot>/tmp`). */
+  /** Trusted parent of Rust-created draft directories (defaults to `<repoRoot>/tmp/drafts`). */
   workDir?: string;
   /** Path to compiled `vinted-draft` binary (defaults to `<repoRoot>/vinted-draft/target/debug/vinted-draft`). */
   binaryPath?: string;
@@ -110,7 +110,9 @@ export function createVintedExtension(
 ): Extension {
   const repoRoot = path.resolve(options.repoRoot);
   const vintedDraftDir = path.join(repoRoot, "vinted-draft");
-  const workDir = path.resolve(options.workDir ?? path.join(repoRoot, "tmp"));
+  const drafts = path.resolve(
+    options.workDir ?? path.join(repoRoot, "tmp", "drafts"),
+  );
   const binaryPath =
     options.binaryPath ??
     path.join(vintedDraftDir, "target", "debug", "vinted-draft");
@@ -126,7 +128,8 @@ export function createVintedExtension(
   );
 
   const photos = new PhotoRegistry(options.photos ?? []);
-  let pending: { overview: string; analysis: string } | undefined;
+  let pending: { overview: string; analysis: string; dir: string } | undefined;
+  let started = false;
   const readPhoto = defineTool({
     name: "vinted_read_photo",
     description: "View a granted photo or grid by ID (photo-1, grid-1, ...).",
@@ -217,7 +220,10 @@ export function createVintedExtension(
         throw new Error("Eindeutige Foto-IDs erforderlich");
       const files = args.photos.map((id) => photos.original(id));
       for (const photo of files) cliArgs.push("--photo", photo);
-      pending = undefined;
+      // A child may fail after partially mutating the page. Never retry create automatically.
+      if (started)
+        throw new Error("Entwurf bereits gestartet. Bitte in Firefox prüfen.");
+      started = true;
       photos.resetGrids();
       cliArgs.push("--root", args.root_category ?? "Herren");
       cliArgs.push("--title", args.title);
@@ -232,14 +238,31 @@ export function createVintedExtension(
       );
       const measurement = report.pending_measurements;
       if (measurement) {
-        pending = {
-          overview: files[0],
-          analysis: path.resolve(vintedDraftDir, measurement.analysis_path),
-        };
+        const dir = fs.realpathSync(report.session_dir);
+        if (
+          path.dirname(dir) !== fs.realpathSync(drafts) ||
+          !path.basename(dir).startsWith("draft-")
+        )
+          throw new Error("Unbekannte Sitzung");
+        const analysis = path.resolve(
+          vintedDraftDir,
+          measurement.analysis_path,
+        );
+        if (analysis !== path.join(dir, "analysis.json"))
+          throw new Error("Fremde Analyse");
+        pending = { overview: files[0], analysis, dir };
         delete measurement.overview_photo;
         delete measurement.analysis_path;
         for (const grid of measurement.grid_images) {
-          grid.id = photos.grid(path.resolve(vintedDraftDir, grid.path));
+          const file = path.resolve(vintedDraftDir, grid.path);
+          if (
+            path.dirname(file) !== path.join(dir, "measurement") ||
+            !/^grid-(garment|ruler-left|ruler-right)\.png$/.test(
+              path.basename(file),
+            )
+          )
+            throw new Error("Fremdes Messgitter");
+          grid.id = photos.grid(file);
           delete grid.path;
         }
       }
@@ -277,14 +300,10 @@ export function createVintedExtension(
     }),
     execute: async (args, api) => {
       if (!pending) throw new Error("Keine offene Messung");
-      fs.mkdirSync(workDir, { recursive: true });
-      const stamp = `${process.pid}-${Date.now()}`;
-      const inputPath = path.join(workDir, `agent-measure-input-${stamp}.json`);
-      const reportPath = path.join(
-        workDir,
-        `agent-measure-report-${stamp}.json`,
-      );
-      const overlayPath = path.join(workDir, `agent-overlay-${stamp}.png`);
+      const workDir = fs.mkdtempSync(path.join(pending.dir, "reading-"));
+      const inputPath = path.join(workDir, "input.json");
+      const reportPath = path.join(workDir, "report.json");
+      const overlayPath = path.join(workDir, "overlay.png");
 
       const payload = {
         ruler_marks: args.ruler_marks.map((m) => ({
@@ -315,28 +334,28 @@ export function createVintedExtension(
       );
       const measStdout = formatRunOutput(measRes);
       fs.writeFileSync(reportPath, measStdout, "utf8");
-      const latestOverlayPath = path.join(
-        workDir,
-        "latest-measure-overlay.png",
-      );
-      if (fs.existsSync(overlayPath)) {
-        fs.copyFileSync(overlayPath, latestOverlayPath);
-      }
 
       const fillRes = await run(
         ["bridge-exec", "auto-measurements", "--report", reportPath],
         vintedDraftDir,
       );
-      const fillStdout = formatRunOutput(fillRes);
+      const applied = JSON.parse(formatRunOutput(fillRes));
+      if (applied.missing?.length === 0 && applied.filled?.length) {
+        const checkpoint = path.join(workDir, "state.json");
+        fs.writeFileSync(checkpoint, JSON.stringify("awaiting_review"), {
+          mode: 0o600,
+          flag: "wx",
+        });
+        fs.renameSync(checkpoint, path.join(pending.dir, "state.json"));
+        pending = undefined;
+      }
 
       api.output(
         JSON.stringify(
           {
-            overlay_path: fs.existsSync(latestOverlayPath)
-              ? latestOverlayPath
-              : overlayPath,
+            overlay_path: overlayPath,
             measure_report: JSON.parse(measStdout),
-            applied: JSON.parse(fillStdout),
+            applied,
           },
           null,
           2,

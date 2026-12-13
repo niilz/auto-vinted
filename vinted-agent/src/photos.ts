@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import path from "node:path";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { DEFAULT_IMAGE_LIMITS } from "@earendil-works/pi-durable/tools";
@@ -8,6 +10,7 @@ export class PhotoRegistry {
   private originals = new Map<string, string>();
   private grids = new Map<string, string>();
   constructor(files: readonly string[]) {
+    if (files.length > 20) throw new Error("Maximal 20 Fotos");
     files.forEach((file, i) =>
       this.originals.set(`photo-${i + 1}`, path.resolve(file)),
     );
@@ -25,21 +28,24 @@ export class PhotoRegistry {
     this.grids.set(id, file);
     return id;
   }
-  async read(id: string) {
-    const file = this.grids.get(id) ?? this.original(id);
-    const info = fs.lstatSync(file);
-    if (!info.isFile() || info.size > 64 * 1024 * 1024)
-      throw new Error("Ungültiges Foto");
-    const bytes = fs.readFileSync(file);
-    const mime =
-      bytes.readUInt16BE() === 0xffd8
-        ? "image/jpeg"
-        : bytes.readUInt32BE() === 0x89504e47
-          ? "image/png"
-          : bytes.toString("ascii", 8, 12) === "WEBP"
-            ? "image/webp"
-            : undefined;
-    if (!mime) throw new Error("Unbekanntes Bildformat");
+  async read(id: string, binary: string) {
+    const grid = this.grids.get(id);
+    if (grid) {
+      const info = fs.lstatSync(grid);
+      if (!info.isFile() || info.size > 64 * 1024 * 1024)
+        throw new Error("Ungültiges Gitter");
+    }
+    // Rust removes metadata before even the first image is sent to the vision model.
+    const bytes = grid
+      ? fs.readFileSync(grid)
+      : (
+          await promisify(execFile)(binary, ["preview", this.original(id)], {
+            encoding: "buffer",
+            timeout: 60000,
+            maxBuffer: 9 * 1024 * 1024,
+          })
+        ).stdout;
+    const mime = grid ? "image/png" : "image/jpeg";
     const processor = await createNodePiImages({ worker: false });
     const image = await processor.prepare(bytes, mime, DEFAULT_IMAGE_LIMITS);
     if (!image) throw new Error("Bild konnte nicht vorbereitet werden");

@@ -319,8 +319,10 @@ fn rejects_publish_button_click_commands() {
 fn bridge_client_executes_attach_photo_and_waits_for_outcome() {
     let dir = temp_out_dir("bridge-client-");
     let photo_path = dir.path().join("cos-cropped.jpg");
-    let fake_jpeg = b"\xff\xd8\xff\xe0fake-jpeg-bytes\xff\xd9";
-    fs::write(&photo_path, fake_jpeg).unwrap();
+    image::RgbImage::new(32, 24).save(&photo_path).unwrap();
+    let mut bytes = fs::read(&photo_path).unwrap();
+    bytes.splice(2..2, *b"\xff\xfe\x00\x09private");
+    fs::write(&photo_path, bytes).unwrap();
 
     let server = Arc::new(
         BridgeServer::bind(BridgeConfig {
@@ -351,11 +353,12 @@ fn bridge_client_executes_attach_photo_and_waits_for_outcome() {
                 let popped: Value = serde_json::from_str(&body).unwrap();
                 let id = popped["id"].as_u64().unwrap();
                 assert_eq!(popped["command"]["op"], "attach_photo");
-                assert_eq!(popped["command"]["filename"], "cos-cropped.jpg");
+                assert_eq!(popped["command"]["filename"], "photo.jpg");
                 let decoded = BASE64
                     .decode(popped["command"]["jpeg_base64"].as_str().unwrap())
                     .unwrap();
-                assert_eq!(decoded, fake_jpeg);
+                assert!(!decoded.windows(7).any(|s| s == b"private"));
+                assert_eq!(image::load_from_memory(&decoded).unwrap().width(), 32);
 
                 let outcome = serde_json::to_string(&CommandOutcome {
                     id,

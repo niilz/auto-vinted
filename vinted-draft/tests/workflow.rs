@@ -129,10 +129,35 @@ fn upload_photos_verifies_thumbnail_count_increments_and_fails_if_missing() {
     assert_eq!(count, 2);
     assert_eq!(bridge.actions, vec!["photo:a.jpg", "photo:b.jpg"]);
 
-    // If Vinted did not accept the photo (count stayed at 1), must fail explicitly.
-    let mut stuck = FakeWorkflowBridge::new(vec![one.clone(), one]);
-    let err = upload_photos_to_bridge(&mut stuck, &[PathBuf::from("bad.jpg")]).unwrap_err();
-    assert!(err.to_string().contains("bad.jpg"));
+    // A retry must not append another copy of an existing listing.
+    let mut existing = FakeWorkflowBridge::new(vec![one]);
+    let err = upload_photos_to_bridge(&mut existing, &[PathBuf::from("bad.jpg")]).unwrap_err();
+    assert!(err.to_string().contains("nicht leer"));
+    assert!(existing.actions.is_empty());
+}
+
+#[test]
+fn rejects_occupied_fields_wrong_pages_and_unexpected_thumbnail_changes() {
+    let mut filled = snap_with_buttons("https://www.vinted.de/items/new", json!([]));
+    filled
+        .fields
+        .push(json!({"data_testid":"title--input","value":"Bestehender Artikel"}));
+    for dom in [
+        filled,
+        snap_with_buttons("https://www.vinted.de/items/123", json!([])),
+    ] {
+        let mut bridge = FakeWorkflowBridge::new(vec![dom]);
+        assert!(upload_photos_to_bridge(&mut bridge, &[PathBuf::from("other.jpg")]).is_err());
+        assert!(bridge.actions.is_empty());
+    }
+    let mut bridge = FakeWorkflowBridge::new(vec![
+        snap_with_buttons("https://www.vinted.de/items/new", json!([])),
+        snap_with_buttons(
+            "https://www.vinted.de/items/new",
+            json!([{"data_testid":"media-select-grid-delete-button-0"},{"data_testid":"media-select-grid-delete-button-1"}]),
+        ),
+    ]);
+    assert!(upload_photos_to_bridge(&mut bridge, &[PathBuf::from("other.jpg")]).is_err());
 }
 
 #[test]

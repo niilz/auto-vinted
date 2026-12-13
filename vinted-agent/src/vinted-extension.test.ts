@@ -64,6 +64,7 @@ test("durable harness orchestrates vinted_create and vinted_measure_and_fill wit
   const context = BACKGROUND_CONTEXT;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vinted-agent-test-"));
   const dbPath = path.join(dir, "session.sqlite");
+  const sessionDir = fs.mkdtempSync(path.join(dir, "draft-"));
   const invoked: string[][] = [];
 
   const fakeRunner: VintedCliRunner = async (args) => {
@@ -72,11 +73,12 @@ test("durable harness orchestrates vinted_create and vinted_measure_and_fill wit
       return {
         exitCode: 0,
         stdout: JSON.stringify({
+          session_dir: sessionDir,
           photos_uploaded: 2,
           text_fields_filled: ["Titel", "Beschreibung", "Preis"],
           pending_measurements: {
             overview_photo: "../tmp/cos.jpg",
-            analysis_path: "../tmp/analysis.json",
+            analysis_path: path.join(sessionDir, "analysis.json"),
             required_fields: [
               {
                 target_id: "measurement-width--input",
@@ -88,7 +90,7 @@ test("durable harness orchestrates vinted_create and vinted_measure_and_fill wit
             grid_images: [
               {
                 role: "garment",
-                path: "../tmp/grid-garment.png",
+                path: path.join(sessionDir, "measurement", "grid-garment.png"),
                 crop_box: [0, 0, 1000, 800],
                 major_step_px: 100,
               },
@@ -218,6 +220,8 @@ test("durable harness orchestrates vinted_create and vinted_measure_and_fill wit
     assert.equal(invoked[1][1], "/input/cos.jpg");
     assert.ok(!invoked[0].includes("--save-draft"));
     assert.equal(invoked[1][0], "measure");
+    assert.equal(invoked[1][2], path.join(sessionDir, "analysis.json"));
+    assert.ok(invoked[1].at(-1)?.startsWith(sessionDir + path.sep));
     assert.deepEqual(invoked[2].slice(0, 2), [
       "bridge-exec",
       "auto-measurements",

@@ -1,4 +1,8 @@
 use super::*;
+use vinted_draft::{
+    session::{DraftSession, DraftState},
+    workflow::{WorkflowBridge, check_empty_form},
+};
 struct CreateArgs {
     url: String,
     timeout: Duration,
@@ -33,6 +37,7 @@ impl LabelResolver for JevLabelResolver<'_> {
 fn prepare_overview_and_crop(
     jev_client: &typesafe::blocking::Client,
     raw_overview: &Path,
+    out_dir: &Path,
     explicit_overview: bool,
     analysis_path: Option<&Path>,
     request: &mut DraftWorkflowRequest,
@@ -46,9 +51,7 @@ fn prepare_overview_and_crop(
     // locally (EXIF-stripped, non-destructive) so Vinted and Jev classifiers
     // see the clean garment while measurement keeps the original photo.
     if !explicit_overview && analysis.ruler_box.is_some() && !request.photos.is_empty() {
-        let out_dir = PathBuf::from("../tmp");
-        fs::create_dir_all(&out_dir)?;
-        let cropped = out_dir.join(format!("auto-crop-{}.jpg", std::process::id()));
+        let cropped = out_dir.join("overview.jpg");
         let _ = crop_from_analysis(raw_overview, &analysis, &cropped)?;
         request.photos[0] = cropped.clone();
         return Ok((cropped, analysis));
@@ -95,6 +98,8 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
     }
     let bridge_client = BridgeClient::new(parsed.url, SessionToken::load()?)?;
     let mut live_bridge = LiveWorkflowBridge::new(&bridge_client, parsed.timeout);
+    check_empty_form(&live_bridge.inspect("preflight")?)?;
+    let mut session = DraftSession::create(Path::new("../tmp/drafts"))?;
     let raw_overview = parsed
         .overview_photo
         .clone()
@@ -105,6 +110,7 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
         let (classification_photo, analysis) = prepare_overview_and_crop(
             &jev_client,
             &overview_path,
+            session.dir(),
             parsed.overview_photo.is_some(),
             parsed.analysis_path.as_deref(),
             &mut parsed.request,
@@ -120,9 +126,7 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
         let saved_analysis_path = match &parsed.analysis_path {
             Some(p) => p.clone(),
             None => {
-                let dir = PathBuf::from("../tmp");
-                fs::create_dir_all(&dir)?;
-                let p = dir.join(format!("create-analysis-{}.json", std::process::id()));
+                let p = session.dir().join("analysis.json");
                 fs::write(&p, serde_json::to_string_pretty(&analysis)?)?;
                 p
             }
@@ -131,7 +135,7 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
             overview_photo: overview_path.clone(),
             analysis_path: Some(saved_analysis_path),
             ruler_box: analysis.ruler_box,
-            grid_dir: PathBuf::from("../tmp").join(format!("measure-grid-{}", std::process::id())),
+            grid_dir: session.dir().join("measurement"),
         };
         let mut jev_measurer = match parsed.px_per_cm {
             Some(scale) => Some(JevMeasurementProvider::new(
@@ -147,9 +151,11 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
             .map(|p| p as &mut dyn MeasurementProvider);
         let photos_for_mat = parsed.request.photos.clone();
         let mat_cfg = MaterialOptionsConfig::default();
+        session.advance(DraftState::Prepared)?;
         run_draft_workflow(
             &mut live_bridge,
             WorkflowHooks {
+                session: Some(&mut session),
                 category_chooser: Some(&mut cat_chooser),
                 color_chooser: Some(&mut color_chooser),
                 condition_chooser: Some(&mut cond_chooser),
@@ -167,9 +173,13 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
         type NoMatFn = fn(
             &[vinted_draft::materials::MaterialOption],
         ) -> Result<vinted_draft::materials::MaterialAnalysis, Error>;
+        session.advance(DraftState::Prepared)?;
         run_draft_workflow::<NoMatFn>(
             &mut live_bridge,
-            WorkflowHooks::default(),
+            WorkflowHooks {
+                session: Some(&mut session),
+                ..WorkflowHooks::default()
+            },
             None,
             &parsed.request,
         )?

@@ -1664,9 +1664,11 @@ name = "vinted-draft"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "getrandom 0.4.4",
  "image",
  "serde",
  "serde_json",
+ "subtle",
  "tempfile",
  "tiny_http",
  "typesafe-ai-sdk",

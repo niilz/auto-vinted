@@ -14,6 +14,7 @@ use vinted_draft::bridge::{
 };
 use vinted_draft::gui_fill::{DraftPlan, FieldAction};
 
+const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 fn send_http(
     addr: SocketAddr,
     method: &str,
@@ -29,6 +30,12 @@ fn send_http(
     );
     for (k, v) in extra_headers {
         req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if !extra_headers
+        .iter()
+        .any(|(key, _)| *key == "X-Vinted-Token")
+    {
+        req.push_str(&format!("X-Vinted-Token: {TOKEN}\r\n"));
     }
     if body.is_some() {
         req.push_str("Content-Type: application/json\r\n");
@@ -83,9 +90,10 @@ fn temp_out_dir(prefix: &str) -> tempfile::TempDir {
 }
 
 #[test]
-fn bridge_blocks_browser_csrf_and_serves_userscript_without_manual_token() {
+fn bridge_requires_session_token_and_rejects_foreign_origins() {
     let dir = temp_out_dir("bridge-test-");
     let server = BridgeServer::bind(BridgeConfig {
+        token: TOKEN.parse().unwrap(),
         addr: "127.0.0.1:0".into(),
         plan: sample_plan(),
         out_dir: dir.path().to_path_buf(),
@@ -94,11 +102,19 @@ fn bridge_blocks_browser_csrf_and_serves_userscript_without_manual_token() {
     let addr = server.local_addr();
 
     let handle = thread::spawn(move || {
-        for _ in 0..6 {
+        for _ in 0..7 {
             server.serve_one().unwrap();
         }
     });
 
+    let (status, _) = send_http(
+        addr,
+        "GET",
+        "/plan",
+        &[("X-Vinted-Bridge", "1"), ("X-Vinted-Token", "incorrect")],
+        None,
+    );
+    assert_eq!(status, 403);
     let (status, _) = send_http(addr, "GET", "/plan", &[], None);
     assert_eq!(status, 403);
 
@@ -184,6 +200,7 @@ fn bridge_blocks_browser_csrf_and_serves_userscript_without_manual_token() {
 fn command_queue_roundtrips_commands_and_saves_returned_dom_snapshot() {
     let dir = temp_out_dir("bridge-cmd-");
     let server = BridgeServer::bind(BridgeConfig {
+        token: TOKEN.parse().unwrap(),
         addr: "127.0.0.1:0".into(),
         plan: sample_plan(),
         out_dir: dir.path().to_path_buf(),
@@ -284,6 +301,7 @@ fn rejects_publish_button_click_commands() {
     let server = BridgeServer::bind(BridgeConfig {
         addr: "127.0.0.1:0".into(),
         plan: sample_plan(),
+        token: TOKEN.parse().unwrap(),
         out_dir: dir.path().to_path_buf(),
     })
     .unwrap();
@@ -326,6 +344,7 @@ fn bridge_client_executes_attach_photo_and_waits_for_outcome() {
 
     let server = Arc::new(
         BridgeServer::bind(BridgeConfig {
+            token: TOKEN.parse().unwrap(),
             addr: "127.0.0.1:0".into(),
             plan: sample_plan(),
             out_dir: dir.path().to_path_buf(),
@@ -376,7 +395,8 @@ fn bridge_client_executes_attach_photo_and_waits_for_outcome() {
         }
     });
 
-    let client = BridgeClient::new(format!("http://{addr}"));
+    let client = BridgeClient::new(format!("http://{addr}"), TOKEN.parse().unwrap()).unwrap();
+    assert!(BridgeClient::new("http://192.0.2.1:4720", TOKEN.parse().unwrap()).is_err());
     let outcome = client
         .attach_photo_file(&photo_path, Duration::from_secs(3))
         .unwrap();

@@ -15,6 +15,7 @@ use vinted_draft::attributes::{
 };
 use vinted_draft::bridge::{
     BridgeClient, BridgeConfig, BridgeServer, BrowserCommand, DEFAULT_BRIDGE_ADDR, DomSnapshot,
+    SessionToken,
 };
 use vinted_draft::category_tree::{
     CategoryTreeConfig, DEFAULT_ROOT_CATEGORY, JevCategoryChooser, LiveCategoryBridge,
@@ -339,12 +340,16 @@ fn run_bridge(args: &[OsString]) -> Result<(), Error> {
         },
     };
     let server = BridgeServer::bind(BridgeConfig {
+        token: SessionToken::generate()?,
         addr: parsed.addr,
         plan,
         out_dir: parsed.out_dir.clone(),
     })?;
     eprintln!("bridge listening on http://{}", server.local_addr());
-    eprintln!("dom-out={}", parsed.out_dir.display());
+    eprintln!(
+        "Koppeln über das Violentmonkey-Menü. Schlüsseldatei: {}",
+        server.install_token()?.display()
+    );
     eprintln!("Beenden mit Ctrl+C.");
     server.serve_forever()
 }
@@ -596,7 +601,7 @@ fn parse_bridge_exec(args: &[OsString]) -> Result<(String, Duration, ExecAction)
 
 fn run_bridge_exec(args: &[OsString]) -> Result<(), Error> {
     let (url, timeout, action) = parse_bridge_exec(args)?;
-    let client = BridgeClient::new(url);
+    let client = BridgeClient::new(url, SessionToken::load()?)?;
     if let ExecAction::AutoCategory { photo, root } = action {
         let jev_client = build_jev_client()?;
         let mut live_bridge = LiveCategoryBridge::new(&client, timeout);
@@ -1057,7 +1062,7 @@ fn run_create(args: &[OsString]) -> Result<(), Error> {
     if parsed.request.photos.len() > 20 {
         return Err("Maximal 20 Fotos".into());
     }
-    let bridge_client = BridgeClient::new(parsed.url);
+    let bridge_client = BridgeClient::new(parsed.url, SessionToken::load()?)?;
     let mut live_bridge = LiveWorkflowBridge::new(&bridge_client, parsed.timeout);
     let raw_overview = parsed
         .overview_photo

@@ -11,5 +11,6 @@ serde = { version = "1", features = ["derive"] }
 tiny_http = "0.12"
 base64 = "0.22"
 
-[dev-dependencies]
+getrandom = "0.4"
+subtle = "2.6"
 tempfile = "3"

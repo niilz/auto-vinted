@@ -250,14 +250,13 @@ export function createVintedExtension(
         );
         if (analysis !== path.join(dir, "analysis.json"))
           throw new Error("Fremde Analyse");
-        pending = { overview: files[0], analysis, dir };
         delete measurement.overview_photo;
         delete measurement.analysis_path;
         for (const grid of measurement.grid_images) {
           const file = path.resolve(vintedDraftDir, grid.path);
           if (
             path.dirname(file) !== path.join(dir, "measurement") ||
-            !/^grid-(garment|ruler-left|ruler-right)\.png$/.test(
+            !/^grid-(garment|ruler-(left|right|top|bottom))\.png$/.test(
               path.basename(file),
             )
           )
@@ -265,6 +264,7 @@ export function createVintedExtension(
           grid.id = photos.grid(file);
           delete grid.path;
         }
+        pending = { overview: files[0], analysis, dir };
       }
       api.output(JSON.stringify(report));
       return {};

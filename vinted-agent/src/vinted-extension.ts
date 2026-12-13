@@ -45,24 +45,54 @@ function formatStderrProgress(line: string): string | undefined {
   return undefined;
 }
 
-function defaultRunner(
+export function childEnvironment(
+  parent: NodeJS.ProcessEnv,
+  provider: boolean,
+): NodeJS.ProcessEnv {
+  const keys = ["HOME", "LANG", "SSL_CERT_FILE", "SSL_CERT_DIR"];
+  if (provider) keys.push("TYPESAFE_API_KEY", "JEV_API_KEY");
+  return Object.fromEntries(
+    keys.filter((k) => parent[k] !== undefined).map((k) => [k, parent[k]]),
+  );
+}
+
+export function defaultRunner(
   binaryPath: string,
   onProgress?: (message: string) => void,
+  limits = { timeout: 300_000, maxBytes: 8 * 1024 * 1024 },
 ): VintedCliRunner {
   return (args, cwd) =>
     new Promise((resolve, reject) => {
       const child = spawn(binaryPath, [...args], {
         cwd,
+        env: childEnvironment(process.env, args[0] === "create"),
         stdio: ["ignore", "pipe", "pipe"],
       });
+      const stop = (reason: string) => {
+        child.kill("SIGKILL");
+        reject(new Error(reason));
+      };
+      const timer = setTimeout(
+        () => stop("Zeitlimit überschritten. Formular bitte manuell prüfen."),
+        limits.timeout,
+      );
+      let remaining = limits.maxBytes;
+      function accept(chunk: string) {
+        remaining -= Buffer.byteLength(chunk);
+        if (remaining < 0) {
+          stop("Ausgabe zu groß");
+          return false;
+        }
+        return true;
+      }
       let stdout = "";
       let stderr = "";
       let stderrBuf = "";
-      child.stdout.on("data", (chunk: Buffer) => {
-        stdout += chunk.toString("utf8");
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        if (accept(chunk)) stdout += chunk;
       });
-      child.stderr.on("data", (chunk: Buffer) => {
-        const text = chunk.toString("utf8");
+      child.stderr.setEncoding("utf8").on("data", (text: string) => {
+        if (!accept(text)) return;
         stderr += text;
         if (onProgress) {
           stderrBuf += text;
@@ -74,8 +104,12 @@ function defaultRunner(
           }
         }
       });
-      child.on("error", reject);
+      child.on("error", () => {
+        clearTimeout(timer);
+        reject(new Error("Rust-CLI konnte nicht gestartet werden"));
+      });
       child.on("close", (code) => {
+        clearTimeout(timer);
         if (onProgress && stderrBuf) {
           const msg = formatStderrProgress(stderrBuf);
           if (msg) onProgress(msg);
@@ -91,10 +125,18 @@ function readSkillIfPresent(repoRoot: string, relPath: string): string {
   return fs.readFileSync(full, "utf8").trim();
 }
 
-function formatRunOutput(res: CliRunResult): string {
+export function formatRunOutput(res: CliRunResult): string {
   if (res.exitCode !== 0) {
+    // Do not feed arbitrary provider responses, paths or browser output to the model.
+    const reason = res.stderr.includes("nicht leer")
+      ? "Formular nicht leer"
+      : res.stderr.includes("Bridge-Schlüssel")
+        ? "Bitte Bridge starten und koppeln"
+        : res.stderr.includes("API_KEY fehlt")
+          ? "Jev-Zugang fehlt"
+          : "Formular und Verbindung prüfen";
     throw new Error(
-      `vinted-draft exited with ${res.exitCode}: ${res.stderr.trim() || res.stdout.trim()}`,
+      `vinted-draft (Exit ${res.exitCode}): ${reason}. Nicht automatisch wiederholen.`,
     );
   }
   return res.stdout.trim() || '{"ok":true}';

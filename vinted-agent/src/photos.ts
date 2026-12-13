@@ -40,9 +40,12 @@ export class PhotoRegistry {
       ? fs.readFileSync(grid)
       : (
           await promisify(execFile)(binary, ["preview", this.original(id)], {
+            env: {},
             encoding: "buffer",
             timeout: 60000,
             maxBuffer: 9 * 1024 * 1024,
+          }).catch(() => {
+            throw new Error("Foto ungültig oder zu groß");
           })
         ).stdout;
     const mime = grid ? "image/png" : "image/jpeg";

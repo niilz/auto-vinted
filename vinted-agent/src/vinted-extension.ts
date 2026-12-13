@@ -29,9 +29,23 @@ export interface VintedExtensionOptions {
   binaryPath?: string;
   /** Optional custom CLI runner for deterministic offline tests. */
   runner?: VintedCliRunner;
+  /** Optional live progress callback for compact `vinted-draft` bridge/Jev events. */
+  onProgress?: (message: string) => void;
 }
 
-function defaultRunner(binaryPath: string): VintedCliRunner {
+function formatStderrProgress(line: string): string | undefined {
+  const trimmed = line.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith("workflow:")) {
+    return trimmed.slice("workflow:".length).trim();
+  }
+  return undefined;
+}
+
+function defaultRunner(
+  binaryPath: string,
+  onProgress?: (message: string) => void,
+): VintedCliRunner {
   return (args, cwd) =>
     new Promise((resolve, reject) => {
       const child = spawn(binaryPath, [...args], {
@@ -40,14 +54,29 @@ function defaultRunner(binaryPath: string): VintedCliRunner {
       });
       let stdout = "";
       let stderr = "";
+      let stderrBuf = "";
       child.stdout.on("data", (chunk: Buffer) => {
         stdout += chunk.toString("utf8");
       });
       child.stderr.on("data", (chunk: Buffer) => {
-        stderr += chunk.toString("utf8");
+        const text = chunk.toString("utf8");
+        stderr += text;
+        if (onProgress) {
+          stderrBuf += text;
+          const lines = stderrBuf.split("\n");
+          stderrBuf = lines.pop() ?? "";
+          for (const line of lines) {
+            const msg = formatStderrProgress(line);
+            if (msg) onProgress(msg);
+          }
+        }
       });
       child.on("error", reject);
       child.on("close", (code) => {
+        if (onProgress && stderrBuf) {
+          const msg = formatStderrProgress(stderrBuf);
+          if (msg) onProgress(msg);
+        }
         resolve({ exitCode: code ?? 1, stdout, stderr });
       });
     });
@@ -82,7 +111,7 @@ export function createVintedExtension(
   const binaryPath =
     options.binaryPath ??
     path.join(vintedDraftDir, "target", "debug", "vinted-draft");
-  const run = options.runner ?? defaultRunner(binaryPath);
+  const run = options.runner ?? defaultRunner(binaryPath, options.onProgress);
 
   const skillDraft = readSkillIfPresent(
     repoRoot,
@@ -234,6 +263,13 @@ export function createVintedExtension(
       );
       const measStdout = formatRunOutput(measRes);
       fs.writeFileSync(reportPath, measStdout, "utf8");
+      const latestOverlayPath = path.join(
+        workDir,
+        "latest-measure-overlay.png",
+      );
+      if (fs.existsSync(overlayPath)) {
+        fs.copyFileSync(overlayPath, latestOverlayPath);
+      }
 
       const fillRes = await run(
         ["bridge-exec", "auto-measurements", "--report", reportPath],
@@ -244,7 +280,9 @@ export function createVintedExtension(
       api.output(
         JSON.stringify(
           {
-            overlay_path: overlayPath,
+            overlay_path: fs.existsSync(latestOverlayPath)
+              ? latestOverlayPath
+              : overlayPath,
             measure_report: JSON.parse(measStdout),
             applied: JSON.parse(fillStdout),
           },
@@ -302,8 +340,11 @@ export function createVintedExtension(
 
   const systemParts = [
     "Du bist der Vinted-Entwurf-Agent auf Basis von `vinted-draft` (Rust) und `pi-durable`.",
-    "Antworte knapp und klar auf Deutsch. Erfinde niemals fehlende Pflichtfelder (Größe, Zustand, Marke, Mängel). Veröffentliche niemals automatisch.",
+    "Antworte knapp und klar auf Deutsch. Veröffentliche niemals automatisch.",
     "Nutze `read`, um Fotos und die von Rust erzeugten Gitter-PNGs (`grid-ruler-*.png`, `grid-garment.png`) direkt anzusehen, bevor du Texte schreibst oder Messpunkte abliest.",
+    "WICHTIG – Vollständigkeit vor Rückfrage: Lasse nach `vinted_create` und `vinted_measure_and_fill` KEINE Pflichtfelder (Marke, Größe, Zustand, Paketgröße) leer! Falls ein Feld offen blieb, trage selbständig den plausibelsten Wert über `vinted_update_attributes` ein (z. B. Marke vom Foto, Größe aus den gemessenen cm-Werten abgeleitet, Zustand 'Sehr gut' wenn keine Mängel sichtbar sind, Paketgröße passend zum Artikel) und kennzeichne geschätzte Werte in deiner Antwort klar mit `(geschätzt – bitte prüfen)`.",
+    "WICHTIG – Beschreibungs-Aufbau: Schreibe sympathisch und menschlich mit thematisch passenden Emojis (`✨`, `🪡`, `🌿`, `📏`, `👌`) und schließe die Beschreibung IMMER nach einer Leerzeile mit einem eigenen Absatz ab, wozu das Kleidungsstück gut passt und für welche Anlässe/Kombis es sich eignet (z. B. `🎯 Perfekt für: ...`).",
+    "WICHTIG – Abschlussformat: Beginne deine Abschlussmeldung IMMER mit einer klaren Statuszeile: `✅ FERTIG – Entwurf vollständig ausgefüllt (bereit zur Prüfung in Firefox)` oder `⚠️ UNVOLLSTÄNDIG – bitte folgende Punkte prüfen`, gefolgt von einer kurzen Liste aller eingetragenen Felder und dem Pfad zum Kontrollbild.",
     skillDraft,
     skillDesc,
   ].filter(Boolean);

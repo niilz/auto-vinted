@@ -39,8 +39,9 @@ use vinted_draft::measure::{
     provider::{CommandMeasurementProvider, JevMeasurementProvider, MeasurementProvider},
 };
 use vinted_draft::workflow::{
-    DraftWorkflowRequest, GridExportContext, LabelResolver, LiveWorkflowBridge, WorkflowHooks,
-    run_draft_workflow, save_draft_on_bridge, select_package_size_on_bridge,
+    DraftWorkflowRequest, GridExportContext, JevPackageSizeChooser, LabelResolver,
+    LiveWorkflowBridge, WorkflowHooks, run_draft_workflow, save_draft_on_bridge,
+    select_package_size_on_bridge,
 };
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -1072,6 +1073,7 @@ fn run_create(args: &[OsString]) -> Result<(), Error> {
         let mut cat_chooser = JevCategoryChooser::new(&jev_client, &classification_photo)?;
         let mut color_chooser = JevColorChooser::new(&jev_client, &classification_photo)?;
         let mut cond_chooser = JevConditionChooser::new(&jev_client, &classification_photo)?;
+        let mut pkg_chooser = JevPackageSizeChooser::new(&jev_client, &classification_photo)?;
         let mut label_resolver = JevLabelResolver {
             client: &jev_client,
             photos: parsed.request.photos.clone(),
@@ -1126,6 +1128,7 @@ fn run_create(args: &[OsString]) -> Result<(), Error> {
                 color_chooser: Some(&mut color_chooser),
                 condition_chooser: Some(&mut cond_chooser),
                 label_resolver: Some(&mut label_resolver),
+                package_size_chooser: Some(&mut pkg_chooser),
                 measurement_provider: meas_provider,
                 grid_export: Some(grid_export),
             },

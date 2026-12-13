@@ -17,7 +17,16 @@ Schreibe so, dass Käufer den Artikel leicht finden und vor dem Kauf wissen, was
 
 **Titel:** Nenne Artikelart und die aussagekräftigsten bestätigten Merkmale, etwa Marke, Farbe, Schnitt oder Größe. Vermeide Floskeln wie „schön“, „hübsch“ oder „gut“. Schreibe etwa „Neues Zara Mini-Abendkleid in Rosa“ statt „Sehr schönes Kleid“, wenn Marke und Zustand bestätigt sind.
 
-**Beschreibung:** Beginne mit einem kurzen, einladenden Einleitungssatz zum Artikel und strukturiere die bestätigten Details übersichtlich als Liste mit grünen Haken (`✅`), damit Käufer alles auf einen Blick erfassen können (z. B. `✅ Stil`, `✅ Verarbeitung`, `✅ Material`, `✅ Größe & Maße`, `✅ Zustand`, `✅ Gut geeignet für`). Nenne dabei die folgenden Punkte, soweit relevant und bestätigt — ohne Fakten zu erfinden:
+**Beschreibung:** Schreibe sympathisch, menschlich und einladend — so wie ein sorgfältiger privater Verkäufer, nicht wie ein trockenes Datenblatt. Beginne mit 1–2 freundlichen, lebendigen Sätzen zum Kleidungsstück und strukturiere die Details danach übersichtlich mit **thematisch passenden Emojis** (statt immer nur `✅`), z. B.:
+- `✨ Stil & Look:` (darf kreativ und lebendig formuliert sein)
+- `🪡 Verarbeitung & Details:`
+- `🌿 Material & Pflege:`
+- `📏 Größe & Maße:`
+- `👌 Zustand:`
+
+Schließe **jede** Kleidungsbeschreibung nach einer Leerzeile mit einem eigenen, sympathischen Abschlussabsatz ab, wozu das Teil gut passt und wofür es sich ideal eignet (z. B. mit `🎯 Perfekt für: …` — gerne kreativ mit 2–4 konkreten Anlässen oder Kombi-Ideen wie entspannter Alltag, Smart Casual im Büro, Layering unter Jacke/Overshirt oder Städtetrip).
+
+Nenne dabei die folgenden Punkte, soweit relevant und bestätigt — bei harten Fakten (Maße, Material, Mängel) nichts erfinden:
 
 - **Größe und Maße:** Etikettgröße und nachgemessene Maße mit Einheit, z. B. „Größe M, Gesamtlänge 84 cm“. Unterscheide Etikettgröße und Einschätzung der Passform.
 - **Material:** Bestätigte Hauptmaterialien müssen mit den Materialfeldern übereinstimmen. Ergänze bei Bedarf weitere bestätigte Materialien, z. B. vom Futter, die nicht unter den bis zu drei ausgewählten Hauptmaterialien stehen.

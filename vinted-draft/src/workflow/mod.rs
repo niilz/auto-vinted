@@ -34,6 +34,7 @@ use std::{
 use typesafe::{Choice, Noul, Questions, json};
 
 use crate::session::{DraftSession, DraftState};
+use crate::usage::SendOnce;
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 #[derive(Debug, thiserror::Error)]
@@ -132,9 +133,7 @@ impl PackageSizeChooser for JevPackageSizeChooser<'_> {
             .system_one(json!({ "photo": "img-pkg-01" }), questions)
             .model(MODEL)
             .image("img-pkg-01", self.asset())
-            .retry(typesafe::RetryPolicy::none())
-            .send()
-            .map_err(|err| format!("Jev-Paketgrößen-Anfrage fehlgeschlagen: {err}"))?;
+            .send_once("package_size")?;
 
         let fits = response.noul("fits").ok_or("Antwort ohne fits")?.noul;
         let choice = response

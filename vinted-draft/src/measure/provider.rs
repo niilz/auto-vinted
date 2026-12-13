@@ -8,6 +8,7 @@ use super::{
 };
 use crate::analysis::MODEL;
 use crate::images::prepare_upload_jpeg;
+use crate::usage::SendOnce;
 use image::DynamicImage;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -139,9 +140,7 @@ impl MeasurementProvider for JevMeasurementProvider<'_> {
             .system_one(json!({ "photo": "img-measure-01" }), questions)
             .model(MODEL)
             .image("img-measure-01", self.image.clone())
-            .retry(typesafe::RetryPolicy::none())
-            .send()
-            .map_err(|err| format!("Jev-Mess-Anfrage fehlgeschlagen: {err}"))?;
+            .send_once("measure")?;
 
         let mut values_cm = BTreeMap::new();
         let mut warnings = Vec::new();

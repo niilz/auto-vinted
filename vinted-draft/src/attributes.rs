@@ -6,6 +6,7 @@
 
 use crate::analysis::MODEL;
 use crate::bridge::DomSnapshot;
+use crate::usage::SendOnce;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, time::Duration};
 use typesafe::{Choice, Noul, Questions, json};
@@ -106,9 +107,7 @@ impl ConditionChooser for JevConditionChooser<'_> {
             .system_one(json!({ "photo": "img-cond-01" }), questions)
             .model(MODEL)
             .image("img-cond-01", self.asset())
-            .retry(typesafe::RetryPolicy::none())
-            .send()
-            .map_err(|err| format!("Jev-Zustand-Anfrage fehlgeschlagen: {err}"))?;
+            .send_once("condition")?;
 
         let fits = response.noul("fits").ok_or("Antwort ohne fits")?.noul;
         let choice = response
@@ -172,9 +171,7 @@ impl ColorChooser for JevColorChooser<'_> {
             .system_one(json!({ "photo": "img-color-01" }), questions)
             .model(MODEL)
             .image("img-color-01", self.asset())
-            .retry(typesafe::RetryPolicy::none())
-            .send()
-            .map_err(|err| format!("Jev-Farb-Anfrage fehlgeschlagen: {err}"))?;
+            .send_once("color")?;
 
         let fits = response.noul("fits").ok_or("Antwort ohne fits")?.noul;
         let primary = response
@@ -224,9 +221,7 @@ impl ColorChooser for JevColorChooser<'_> {
                 .system_one(json!({ "photo": "img-color-02" }), q2)
                 .model(MODEL)
                 .image("img-color-02", self.asset())
-                .retry(typesafe::RetryPolicy::none())
-                .send()
-                .map_err(|err| format!("Jev-Zweitfarb-Anfrage fehlgeschlagen: {err}"))?;
+                .send_once("secondary_color")?;
             let sec = resp2
                 .choice("secondary_color")
                 .ok_or("Antwort ohne secondary_color")?;

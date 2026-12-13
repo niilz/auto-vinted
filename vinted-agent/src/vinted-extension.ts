@@ -9,6 +9,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { PhotoRegistry } from "./photos.js";
 import { Review } from "./review.js";
+import { summarizeUsage } from "./usage.js";
 import { formCommand } from "./form.js";
 import { arr, num, obj, opt, str } from "@earendil-works/pi-schema";
 
@@ -116,6 +117,8 @@ export function defaultRunner(
           const msg = formatStderrProgress(stderrBuf);
           if (msg) onProgress(msg);
         }
+        const summary = summarizeUsage(stderr, process.env);
+        if (summary) onProgress?.(summary);
         resolve({ exitCode: code ?? 1, stdout, stderr });
       });
     });

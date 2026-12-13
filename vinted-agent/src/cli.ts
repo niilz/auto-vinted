@@ -10,10 +10,7 @@ import {
   Harness,
   MemoryStorage,
 } from "@earendil-works/pi-durable";
-import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { createOAuthModels } from "./auth.js";
 import { createVintedExtension } from "./vinted-extension.js";
 
@@ -77,32 +74,25 @@ async function main(): Promise<void> {
   const context = BACKGROUND_CONTEXT;
 
   const models = createOAuthModels();
-  const images = await createNodePiImages({ worker: false });
-  const env = new NodeExecutionEnv({ cwd: repoRoot });
   const vintedExt = createVintedExtension({
+    photos: opts.photos,
     repoRoot,
     onProgress: (msg) => logStep(`  ${msg}`),
   });
 
-  const codingExt = createCodingTools({ images });
   const registry = createRegistry();
-  registry.install(codingExt);
   registry.install(vintedExt);
 
   const storage = opts.dbPath
     ? await openNodeSqliteStorage(opts.dbPath)
     : new MemoryStorage();
-  const harness = await Harness.open(
-    storage,
-    { models, registry, env: () => env },
-    context,
-  );
+  const harness = await Harness.open(storage, { models, registry }, context);
 
   const root = await harness.root(context, {
     agent: {
       model: { provider: opts.provider, modelId: opts.modelId },
       thinkingLevel: opts.thinking,
-      extensions: [codingExt, vintedExt],
+      extensions: [vintedExt],
     },
   });
 
@@ -113,7 +103,7 @@ async function main(): Promise<void> {
 
   // Human-readable workflow progress wired to pi-durable's `pi.live` document.
   const toolLabels: Record<string, string> = {
-    read: "👀 Agent schaut Fotos / Koordinatengitter an...",
+    vinted_read_photo: "👀 Agent schaut Fotos / Koordinatengitter an...",
     vinted_inspect: "🔍 Prüfe Vinted-Formular...",
     vinted_create:
       "⚙️ Starte Vinted-Workflow (Zollstock-Crop, Upload, Kategorie, Materialien, Farben, Paketgröße)...",
@@ -240,15 +230,13 @@ async function main(): Promise<void> {
     );
     console.log("Beenden jederzeit mit 'exit' oder 'quit' am Prompt.");
     if (opts.photos.length > 0 || opts.prompt) {
-      const initial =
-        opts.prompt ??
-        [
-          "Bitte erstelle einen Vinted-Entwurf für diese Fotos (lies sie zuerst mit `read` ein):",
-          ...opts.photos.map((p) => `- ${p}`),
-          opts.price ? `Wunschpreis: ${opts.price} €` : "",
-        ]
-          .filter(Boolean)
-          .join("\n");
+      const initial = [
+        opts.prompt ?? "Bitte erstelle einen Vinted-Entwurf für diese Fotos:",
+        ...opts.photos.map((_, i) => `- photo-${i + 1}`),
+        opts.price ? `Wunschpreis: ${opts.price} €` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
       await runTurn(initial);
     }
 

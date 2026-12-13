@@ -8,6 +8,7 @@
 //! computer-vision thresholds or garment heuristics.
 
 pub mod bridge;
+pub mod grid;
 pub mod overlay;
 pub mod provider;
 

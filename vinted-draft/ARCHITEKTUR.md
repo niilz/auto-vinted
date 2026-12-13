@@ -25,6 +25,7 @@
 | `attributes.rs` | Verifizierte Auswahl von Marke, Größe, Zustand (`ConditionChooser` / `JevConditionChooser`) und bis zu 2 Farben (`ColorChooser` / `JevColorChooser`, inkl. Auto-Reopen). |
 | `measure/mod.rs` | Deterministische Maßstab-Kalibrierung (`px_per_cm` aus zwei `ruler_marks`) und euklidische Umrechnung beliebiger `spans` in cm (Pixel oder normalisiert, ohne CV-Heuristiken). |
 | `measure/overlay.rs` | Rendert Kalibrierungs- und Messlinien als PNG-Kontrollbild (ohne Überschreiben). |
+| `measure/grid.rs` | Rendert in reinem Rust (ohne Python/ImageMagick) beschriftete Original-Pixel-Koordinatengitter-PNGs (`grid-ruler-left.png`, `grid-ruler-right.png`, `grid-garment.png`), damit `agy`/`Hermes` exakte Pixel-Koordinaten ablesen können. |
 | `measure/bridge.rs` | Liest dynamisch freigeschaltete `measurement-*--input`-Felder sowie Vinteds „Ratgeber zum Ausmessen“ (`instructions` + `modal_images`) aus dem Live-DOM und trägt verifizierte cm-Werte ein. |
 | `measure/provider.rs` | `MeasurementProvider`-Trait für späte Messung erst nach Kategoriewahl, inkl. generischem `CommandMeasurementProvider` (`--measure-cmd`) mit `measurement_guide`-Payload. |
 | `workflow.rs` | End-to-End-Orchestrierung (`run_draft_workflow`, `WorkflowHooks`): Foto-Upload-Verifikation, Texte, Kategoriebaum, Materialien, Labels, Attribute, Mess-Ratgeber, späte Messung, Paketgröße und optionales `Entwurf speichern`. |

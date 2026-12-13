@@ -40,12 +40,11 @@ cargo run -- create \
   --root Herren \
   --title "COS Herren Langarmshirt in Dunkelgrün" \
   --description "…" \
-  --price 18 \
-  --measure-cmd ../tmp/e2e-agent-measure.sh \
-  --measure-overlay ../tmp/demo-overlay.png
+  --price 18
 ```
 
-- **Spätes `--measure-cmd`:** Wird erst nach der Kategoriewahl aufgerufen, wenn Vinted die benötigten `measurement-*--input`-Felder freigeschaltet hat. Erhält `{ photo, image_size, ruler_box, required_fields, measurement_guide }` auf `stdin` und liefert `{ ruler_marks, spans }` auf `stdout`. Rust berechnet alle cm-Werte deterministisch.
+- **Späte Messung via Rust-Koordinatengitter (`pending_measurements`):** Wenn kein `--measure-cmd` übergeben wird, liest `create` nach der Kategoriewahl alle freigeschalteten `measurement-*--input`-Felder + Vinteds „Ratgeber zum Ausmessen“ aus und rendert in reinem Rust (`src/measure/grid.rs`) 3 beschriftete Original-Pixel-Gitter-PNGs (`grid-ruler-left.png`, `grid-ruler-right.png`, `grid-garment.png`). Der laufende Agent (`agy` / `Hermes`) liest `{ ruler_marks, spans }` direkt ab und ruft `measure` + `bridge-exec auto-measurements` auf.
+- **Optional `--measure-cmd`:** Für externe/automatisierte Mess-Provider weiterhin unterstützt (`{ photo, image_size, ruler_box, required_fields, measurement_guide }` auf `stdin` → `{ ruler_marks, spans }` auf `stdout`).
 - **`--save-draft`:** Speichert optional als Entwurf (`upload-form-save-draft-button`). Ohne Flag bleibt das Formular ungespeichert zur Prüfung im Browser offen.
 - **JSON-Report (`stdout`):** Enthält alle verifizierten Felder sowie `warnings` für bewusst offen gelassene Angaben (z. B. fehlendes Größen-Etikett).
 

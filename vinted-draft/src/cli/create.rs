@@ -1,0 +1,180 @@
+use super::*;
+struct CreateArgs {
+    url: String,
+    timeout: Duration,
+    overview_photo: Option<PathBuf>,
+    px_per_cm: Option<f64>,
+    analysis_path: Option<PathBuf>,
+    measure_overlay: Option<PathBuf>,
+    request: DraftWorkflowRequest,
+}
+
+struct JevLabelResolver<'a> {
+    client: &'a typesafe::blocking::Client,
+    photos: Vec<PathBuf>,
+}
+
+impl LabelResolver for JevLabelResolver<'_> {
+    fn resolve_labels(
+        &mut self,
+        brand_candidates: &[String],
+        size_options: &[String],
+    ) -> Result<vinted_draft::labels::BrandSizeReport, Error> {
+        analyze_brand_and_size(
+            self.client,
+            &self.photos,
+            brand_candidates,
+            size_options,
+            &LabelDetectConfig::default(),
+        )
+    }
+}
+
+fn prepare_overview_and_crop(
+    jev_client: &typesafe::blocking::Client,
+    raw_overview: &Path,
+    explicit_overview: bool,
+    analysis_path: Option<&Path>,
+    request: &mut DraftWorkflowRequest,
+) -> Result<(PathBuf, Analysis), Error> {
+    let analysis: Analysis = match analysis_path {
+        Some(p) => serde_json::from_str(&fs::read_to_string(p)?)?,
+        None => vinted_draft::analysis::analyze(jev_client, raw_overview)?,
+    };
+
+    // If the first listing photo itself contains a folding ruler, crop it
+    // locally (EXIF-stripped, non-destructive) so Vinted and Jev classifiers
+    // see the clean garment while measurement keeps the original photo.
+    if !explicit_overview && analysis.ruler_box.is_some() && !request.photos.is_empty() {
+        let out_dir = PathBuf::from("../tmp");
+        fs::create_dir_all(&out_dir)?;
+        let cropped = out_dir.join(format!("auto-crop-{}.jpg", std::process::id()));
+        let _ = crop_from_analysis(raw_overview, &analysis, &cropped)?;
+        request.photos[0] = cropped.clone();
+        return Ok((cropped, analysis));
+    }
+
+    let classification_photo = request
+        .photos
+        .first()
+        .cloned()
+        .unwrap_or_else(|| raw_overview.to_path_buf());
+    Ok((classification_photo, analysis))
+}
+
+pub(super) fn run(args: args::Create) -> Result<(), Error> {
+    let mut measurements = if let Some(path) = args.measurements_report {
+        let report: MeasurementReport = serde_json::from_slice(&fs::read(path)?)?;
+        values_from_measure_report(&report)
+    } else {
+        BTreeMap::new()
+    };
+    measurements.extend(args.measure.into_iter().map(|m| (m.0, m.1)));
+    let mut parsed = CreateArgs {
+        url: args.connection.url,
+        timeout: Duration::from_secs(args.connection.timeout_secs),
+        overview_photo: args.overview,
+        px_per_cm: args.px_per_cm,
+        analysis_path: args.analysis,
+        measure_overlay: args.measure_overlay,
+        request: DraftWorkflowRequest {
+            photos: args.photos,
+            root_category: args.root,
+            title: args.title,
+            description: args.description,
+            price: args.price.map(|p| p.to_string()),
+            brand: args.brand,
+            size: args.size,
+            condition: args.condition,
+            package_size: args.package_size,
+            measurements,
+        },
+    };
+    if parsed.request.photos.len() > 20 {
+        return Err("Maximal 20 Fotos".into());
+    }
+    let bridge_client = BridgeClient::new(parsed.url, SessionToken::load()?)?;
+    let mut live_bridge = LiveWorkflowBridge::new(&bridge_client, parsed.timeout);
+    let raw_overview = parsed
+        .overview_photo
+        .clone()
+        .or_else(|| parsed.request.photos.first().cloned());
+
+    let report = if let Some(overview_path) = raw_overview {
+        let jev_client = build_jev_client()?;
+        let (classification_photo, analysis) = prepare_overview_and_crop(
+            &jev_client,
+            &overview_path,
+            parsed.overview_photo.is_some(),
+            parsed.analysis_path.as_deref(),
+            &mut parsed.request,
+        )?;
+        let mut cat_chooser = JevCategoryChooser::new(&jev_client, &classification_photo)?;
+        let mut color_chooser = JevColorChooser::new(&jev_client, &classification_photo)?;
+        let mut cond_chooser = JevConditionChooser::new(&jev_client, &classification_photo)?;
+        let mut pkg_chooser = JevPackageSizeChooser::new(&jev_client, &classification_photo)?;
+        let mut label_resolver = JevLabelResolver {
+            client: &jev_client,
+            photos: parsed.request.photos.clone(),
+        };
+        let saved_analysis_path = match &parsed.analysis_path {
+            Some(p) => p.clone(),
+            None => {
+                let dir = PathBuf::from("../tmp");
+                fs::create_dir_all(&dir)?;
+                let p = dir.join(format!("create-analysis-{}.json", std::process::id()));
+                fs::write(&p, serde_json::to_string_pretty(&analysis)?)?;
+                p
+            }
+        };
+        let grid_export = GridExportContext {
+            overview_photo: overview_path.clone(),
+            analysis_path: Some(saved_analysis_path),
+            ruler_box: analysis.ruler_box,
+            grid_dir: PathBuf::from("../tmp").join(format!("measure-grid-{}", std::process::id())),
+        };
+        let mut jev_measurer = match parsed.px_per_cm {
+            Some(scale) => Some(JevMeasurementProvider::new(
+                &jev_client,
+                &overview_path,
+                scale,
+                parsed.measure_overlay,
+            )?),
+            _ => None,
+        };
+        let meas_provider = jev_measurer
+            .as_mut()
+            .map(|p| p as &mut dyn MeasurementProvider);
+        let photos_for_mat = parsed.request.photos.clone();
+        let mat_cfg = MaterialOptionsConfig::default();
+        run_draft_workflow(
+            &mut live_bridge,
+            WorkflowHooks {
+                category_chooser: Some(&mut cat_chooser),
+                color_chooser: Some(&mut color_chooser),
+                condition_chooser: Some(&mut cond_chooser),
+                label_resolver: Some(&mut label_resolver),
+                package_size_chooser: Some(&mut pkg_chooser),
+                measurement_provider: meas_provider,
+                grid_export: Some(grid_export),
+            },
+            Some(|options: &[vinted_draft::materials::MaterialOption]| {
+                analyze_materials(&jev_client, &photos_for_mat, options, &mat_cfg)
+            }),
+            &parsed.request,
+        )?
+    } else {
+        type NoMatFn = fn(
+            &[vinted_draft::materials::MaterialOption],
+        ) -> Result<vinted_draft::materials::MaterialAnalysis, Error>;
+        run_draft_workflow::<NoMatFn>(
+            &mut live_bridge,
+            WorkflowHooks::default(),
+            None,
+            &parsed.request,
+        )?
+    };
+
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}

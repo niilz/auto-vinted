@@ -24,6 +24,15 @@ import {
   type VintedCliRunner,
 } from "./vinted-extension.js";
 
+test("agent accepts only registered photo IDs, never paths", () => {
+  const photos = new PhotoRegistry(["/input/shirt.jpg"]);
+  assert.equal(photos.original("photo-1"), "/input/shirt.jpg");
+  for (const id of ["../other", "/input/shirt.jpg", "grid-1", "photo-2"])
+    assert.throws(() => photos.original(id));
+});
+
+import { PhotoRegistry } from "./photos.js";
+
 test("PiAuthFileCredentialStore reads and aliases openai OAuth from auth.json", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-auth-test-"));
   try {
@@ -136,7 +145,7 @@ test("durable harness orchestrates vinted_create and vinted_measure_and_fill wit
       fauxAssistantMessage(
         [
           fauxToolCall("vinted_create", {
-            photos: ["../tmp/cos.jpg", "../tmp/label.jpg"],
+            photos: ["photo-1", "photo-2"],
             title: "COS Herren Langarmshirt in Dunkelgrün",
             description: "✅ Material: 96 % Baumwolle, 4 % Elasthan",
             price: "18",
@@ -147,8 +156,6 @@ test("durable harness orchestrates vinted_create and vinted_measure_and_fill wit
       fauxAssistantMessage(
         [
           fauxToolCall("vinted_measure_and_fill", {
-            overview_photo: "../tmp/cos.jpg",
-            analysis_path: "../tmp/analysis.json",
             ruler_marks: [
               { cm: 10, at: [1440, 534] },
               { cm: 60, at: [2826, 512] },
@@ -170,6 +177,7 @@ test("durable harness orchestrates vinted_create and vinted_measure_and_fill wit
     const ext = createVintedExtension({
       repoRoot: path.resolve(process.cwd(), ".."),
       workDir: dir,
+      photos: ["/input/cos.jpg", "/input/label.jpg"],
       runner: fakeRunner,
     });
     const registry = createRegistry();
@@ -206,6 +214,8 @@ test("durable harness orchestrates vinted_create and vinted_measure_and_fill wit
     assert.equal(invoked.length, 3);
     assert.equal(invoked[0][0], "create");
     assert.ok(invoked[0].includes("--root"));
+    assert.ok(invoked[0].includes("/input/cos.jpg"));
+    assert.equal(invoked[1][1], "/input/cos.jpg");
     assert.ok(!invoked[0].includes("--save-draft"));
     assert.equal(invoked[1][0], "measure");
     assert.deepEqual(invoked[2].slice(0, 2), [

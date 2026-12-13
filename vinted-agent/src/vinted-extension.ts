@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -64,11 +66,27 @@ export function defaultRunner(
   onProgress?: (message: string) => void,
   limits = { timeout: 300_000, maxBytes: 8 * 1024 * 1024 },
 ): VintedCliRunner {
+  const runId = randomUUID();
+  let pairedFile: string | undefined;
   return (args, cwd) =>
     new Promise((resolve, reject) => {
+      // A restarted bridge represents a different tab, even if its port is unchanged.
+      if (args[0] === "create" || args[0] === "bridge-exec") {
+        const info = fs.lstatSync(
+          path.join(os.homedir(), ".local/state/auto-vinted/bridge.token"),
+          { bigint: true },
+        );
+        const current = `${info.dev}:${info.ino}:${info.ctimeNs}`;
+        pairedFile ??= current;
+        if (!info.isFile() || pairedFile !== current)
+          throw new Error("Bridge gewechselt. Agent neu starten.");
+      }
       const child = spawn(binaryPath, [...args], {
         cwd,
-        env: childEnvironment(process.env, args[0] === "create"),
+        env: {
+          ...childEnvironment(process.env, args[0] === "create"),
+          VINTED_RUN_ID: runId,
+        },
         stdio: ["ignore", "pipe", "pipe"],
       });
       const stop = (reason: string) => {
@@ -184,6 +202,11 @@ export function createVintedExtension(
   );
   let pending: { overview: string; analysis: string; dir: string } | undefined;
   let started = false;
+  let editable = false;
+  function requireCurrentDraft() {
+    if (!editable)
+      throw new Error("Kein von diesem Agenten vorbereitetes Formular");
+  }
   const readPhoto = defineTool({
     name: "vinted_read_photo",
     description: "View a granted photo or grid by ID (photo-1, grid-1, ...).",
@@ -231,6 +254,7 @@ export function createVintedExtension(
       "Fill a live category-specific field by exact data_testid, id or handle and value. For a native select, use the exact option label as value. Omit value to open a dropdown or choose a visible option by ID or handle. Inspect the returned snapshot for new options.",
     parameters: obj({ target: str(), value: opt(str()) }),
     execute: async ({ target, value }, api) => {
+      requireCurrentDraft();
       const { snapshot } = JSON.parse(
         formatRunOutput(await run(["bridge-exec", "inspect"], vintedDraftDir)),
       );
@@ -321,6 +345,7 @@ export function createVintedExtension(
         }
         pending = { overview: files[0], analysis, dir };
       }
+      editable = true;
       review.record(args, report);
       api.output(
         JSON.stringify({
@@ -439,6 +464,7 @@ export function createVintedExtension(
       confirmed,
     }),
     execute: async (args, api) => {
+      requireCurrentDraft();
       const results: Record<string, unknown> = {};
       if (args.brand || args.size || args.condition) {
         const cliArgs = ["bridge-exec", "auto-attributes"];

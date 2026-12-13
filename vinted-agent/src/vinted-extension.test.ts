@@ -298,6 +298,21 @@ test("vinted_update_attributes never exposes publish button", async () => {
   models.setProvider(faux.provider);
   faux.setResponses([
     fauxAssistantMessage(
+      [fauxToolCall("vinted_update_attributes", { size: "L" })],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(
+      [
+        fauxToolCall("vinted_create", {
+          photos: ["photo-1"],
+          title: "Shirt",
+          description: "Blau",
+          price: "12",
+        }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(
       [
         fauxToolCall("vinted_update_attributes", {
           size: "M",
@@ -314,6 +329,7 @@ test("vinted_update_attributes never exposes publish button", async () => {
 
   const ext = createVintedExtension({
     repoRoot: path.resolve(process.cwd(), ".."),
+    photos: ["/input/shirt.jpg"],
     runner: fakeRunner,
   });
   const registry = createRegistry();
@@ -336,8 +352,9 @@ test("vinted_update_attributes never exposes publish button", async () => {
   );
   const settled = await sub.wait(context);
   assert.equal(settled.status, "done");
-  assert.equal(invoked.length, 2);
-  assert.deepEqual(invoked[0], [
+  assert.equal(invoked.length, 3);
+  assert.equal(invoked[0][0], "create");
+  assert.deepEqual(invoked[1], [
     "bridge-exec",
     "auto-attributes",
     "--size",
@@ -345,6 +362,6 @@ test("vinted_update_attributes never exposes publish button", async () => {
     "--condition",
     "Sehr gut",
   ]);
-  assert.deepEqual(invoked[1], ["bridge-exec", "package-size", "Mittel"]);
+  assert.deepEqual(invoked[2], ["bridge-exec", "package-size", "Mittel"]);
   await harness.close(context);
 });

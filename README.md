@@ -1,29 +1,25 @@
 # auto-vinted
 
-Lokaler, kostensensitiver Workflow zur Erstellung von Vinted-Entwürfen (ohne automatische Veröffentlichung).
+Bereitet aus lokalen Fotos ein Vinted-Formular vor. **Prüfen, als Entwurf speichern und veröffentlichen musst du selbst in Firefox.** Bilder werden schon beim Ausfüllen an Vinted und zur Analyse an die Modellanbieter übertragen.
 
-- **Rust-Core & CLI:** [`vinted-draft/`](vinted-draft/README.md) ([Architektur & Modulübersicht](vinted-draft/ARCHITEKTUR.md))
-- **Persistenter Agent (`pi-durable`):** [`vinted-agent/`](vinted-agent/README.md)
-- **Browser-Bridge (Firefox / Violentmonkey):** [`vinted-bridge/vinted-bridge.user.js`](vinted-bridge/vinted-bridge.user.js)
-- **Ablaufdiagramm:** [`sequence-diagram.txt`](sequence-diagram.txt)
+## Start im Devcontainer
 
-## Schnellstart (auch nach Devcontainer-Rebuild)
+Benötigt werden aktuelles stabiles Rust, Node.js 24 oder neuer, Firefox mit Violentmonkey auf dem Host und eine Internetverbindung für Vinted und die Modelle.
 
-```sh
-# 1. Deterministisches Setup (baut Rust-Core & installiert/baut vinted-agent aus package-lock.json):
-./scripts/setup.sh
+1. `./scripts/setup.sh` aus dem Projektverzeichnis ausführen. Den Jev-Schlüssel in `vinted-draft/.env` nach `.env.example` konfigurieren und Pi einmal per OAuth anmelden. Keine Schlüssel in den Chat kopieren.
+2. In einem Terminal `./scripts/start-bridge.sh` ausführen. **Port 4720 privat weiterleiten**, das aktuelle [Userscript](vinted-bridge/vinted-bridge.user.js) in Firefox installieren und einen leeren Tab [wie hier beschrieben koppeln](vinted-bridge/README.md). Eine alte Userscript-Version funktioniert nicht mehr.
+3. In einem zweiten Terminal starten, Übersicht mit Zollstock zuerst, dann Detailbilder:
 
-# 2. Terminal 1 – lokale Firefox-Bridge starten (gilt für jedes Kleidungsstück, kein --plan nötig):
-./scripts/start-bridge.sh
+   ```sh
+   ./scripts/run-agent.sh --photo tmp/shirt.jpg --photo tmp/etikett.jpg --price 18
+   ```
 
-# 3. Terminal 2 – persistenten Agent mit beliebigen Fotos starten (Firefox auf /items/new geladen):
-./scripts/run-agent.sh --photo tmp/<uebersicht-mit-zollstock.jpg> --photo tmp/<etikett.jpg> --price 18
-```
+4. Im Firefox-Tab alle Angaben und insbesondere Schätzungen prüfen. Korrekturen sind im laufenden Agenten möglich. Für den nächsten Artikel den Agenten beenden, Bridge neu starten und das neue leere Formular koppeln. Kein automatisches Löschen: Arbeitsdateien liegen unter `tmp/drafts/`.
 
-## Agent-Skills (Antigravity, Pi & `vinted-agent`)
+## Komponenten
 
-- **[`vinted-draft`](.agents/skills/vinted-draft/SKILL.md):** Orchestriert den kompletten Entwurf-Workflow (Fotos → Titel/Beschreibung → `vinted-draft create` → Rust-Koordinatengitter ablesen → `measure` + `auto-measurements` → Rückfrage zu offenen Feldern).
-- **[`vinted-beschreibungen`](.agents/skills/vinted-beschreibungen/SKILL.md):** Erstellt sachliche, übersichtlich strukturierte (`✅`) Vinted-Titel und -Beschreibungen aus Stichpunkten oder Fotos und weist auf fehlende Angaben hin. Stellt nichts online.
+- [TypeScript-Agent](vinted-agent/README.md): Artikeltexte, Bildbetrachtung und Rückfragen. Verwendet die Skills [Entwurf](.agents/skills/vinted-draft/SKILL.md) und [Beschreibung](.agents/skills/vinted-beschreibungen/SKILL.md).
+- [Rust-CLI](vinted-draft/README.md): Bildaufbereitung, Jev, Kategorieauswahl, Maßberechnung und Formularsteuerung.
+- [Architektur](vinted-draft/ARCHITEKTUR.md) · [Ablauf](sequence-diagram.txt) · [Sicherheit und Grenzen](docs/security.md) · [Prüfungen und Betrieb](docs/checks.md).
 
-- **Pi:** im Projektverzeichnis `/skill:vinted-draft` oder `/skill:vinted-beschreibungen` (in einer laufenden Sitzung zuerst `/reload`).
-- **Antigravity (`agy`) / `vinted-agent`:** laden die Skills unter `.agents/skills/` automatisch.
+Für einen reinen Beschreibungstext in Pi reicht `/skill:vinted-beschreibungen` mit den Artikeldaten. Die eingeschränkten Tool-Rechte gelten nur im dedizierten `vinted-agent`, nicht in einem allgemeinen Coding-Agenten.

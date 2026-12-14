@@ -238,8 +238,18 @@ pub fn check_empty_form(dom: &DomSnapshot) -> Result<(), Error> {
             let id = field.id;
             let value = field.value;
             !value.is_empty()
-                && (matches!(id, TITLE_TESTID | DESCRIPTION_TESTID | PRICE_TESTID)
-                    || id.starts_with("measurement-")
+                && (matches!(
+                    id,
+                    TITLE_TESTID
+                        | DESCRIPTION_TESTID
+                        | PRICE_TESTID
+                        | BRAND_TRIGGER_TESTID
+                        | SIZE_TRIGGER_TESTID
+                        | "catalog-select-dropdown-input"
+                        | "category-condition-single-list-input"
+                        | "color-select-dropdown-input"
+                        | "category-material-multi-list-input"
+                ) || id.starts_with("measurement-")
                     || (field.input_type == "file" && value != "0 files"))
         })
     {

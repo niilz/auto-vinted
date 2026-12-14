@@ -28,6 +28,59 @@ impl CommandQueue {
         }
         self.tab.get_or_insert_with(|| tab.to_owned()) == tab
     }
+    /// Fixed controls can start a workflow. Category-specific IDs are only valid
+    /// in the most recent successful observation; diagnostic text never grants a click.
+    pub fn permits_target(&self, command: &BrowserCommand) -> bool {
+        let dom = self
+            .completed
+            .as_ref()
+            .filter(|r| r.ok)
+            .and_then(|r| r.snapshot.as_ref())
+            .filter(|s| s.is_draft_page());
+        let matches = |item: &Value, target: &str| {
+            ["id", "data_testid", "handle"]
+                .iter()
+                .any(|key| item[*key] == target)
+        };
+        match command {
+            BrowserCommand::SetText { target, .. } => {
+                matches!(
+                    target.as_str(),
+                    "title--input"
+                        | "description--input"
+                        | "price-input--input"
+                        | "brand-search--input"
+                ) || dom.is_some_and(|s| s.fields.iter().any(|f| matches(f, target)))
+            }
+            // Non-exact requests are restricted to help and close actions by validate_command.
+            BrowserCommand::Click {
+                target,
+                exact: true,
+            } => {
+                matches!(
+                    target.as_str(),
+                    "catalog-select-dropdown-input"
+                        | "brand-select-dropdown-input"
+                        | "color-select-dropdown-input"
+                        | "category-material-multi-list-input"
+                        | "category-condition-single-list-input"
+                        | "category-size-single-grid-input"
+                ) || dom.is_some_and(|s| {
+                    s.open_options
+                        .iter()
+                        .chain(&s.fields)
+                        .any(|item| matches(item, target))
+                        || s.buttons.iter().any(|item| {
+                            matches(item, target)
+                                && (target.ends_with("-input")
+                                    || target.ends_with("-package-size--cell")
+                                    || target.starts_with("catalog-"))
+                        })
+                })
+            }
+            _ => true,
+        }
+    }
     fn expire(&mut self) {
         if self.deadline.is_some_and(|end| Instant::now() >= end) {
             self.deadline = None;
@@ -68,6 +121,39 @@ impl CommandQueue {
         }
         (id == self.sequence && self.deadline.is_some())
             .then(|| json!({"id":id,"status":"pending"}))
+    }
+}
+
+#[test]
+fn dynamic_choices_are_limited_to_the_most_recent_live_snapshot() {
+    let mut queue = CommandQueue::default();
+    let choice = BrowserCommand::Click {
+        target: "cut-42".into(),
+        exact: true,
+    };
+    assert!(!queue.permits_target(&choice));
+    let inspect = BrowserCommand::InspectDom {
+        note: String::new(),
+    };
+    for (items, expected) in [(json!([{"id":"cut-42"}]), true), (json!([]), false)] {
+        let id = queue
+            .enqueue(inspect.clone(), Duration::from_secs(3))
+            .unwrap();
+        queue.pop_next().unwrap();
+        let snapshot=serde_json::from_value(json!({"url":"https://www.vinted.de/items/new","title":"Vinted","captured_at":"now","open_options":items,"buttons":[{"id":"remove-account"}]})).unwrap();
+        queue
+            .record_result(CommandOutcome {
+                id,
+                ok: true,
+                detail: String::new(),
+                snapshot: Some(snapshot),
+            })
+            .unwrap();
+        assert_eq!(queue.permits_target(&choice), expected);
+        assert!(!queue.permits_target(&BrowserCommand::Click {
+            target: "remove-account".into(),
+            exact: true
+        }));
     }
 }
 

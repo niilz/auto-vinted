@@ -2,15 +2,15 @@
 //! the host) and the Violentmonkey userscript in the user's normal Firefox.
 //!
 //! Security & safety model:
-//! - Every request must include the custom header `X-Vinted-Bridge: 1`.
+//! - Loopback only. Every request needs a per-start token and `X-Vinted-Bridge: 1`.
 //!   In any web browser, setting a non-CORS-safelisted header forces an
 //!   `OPTIONS` preflight, which this server rejects with `403` and zero
 //!   `Access-Control-Allow-*` headers — blocking arbitrary websites via SOP.
 //!   Violentmonkey's privileged `GM_xmlhttpRequest` (restricted by `@match` and
 //!   `@connect 127.0.0.1`) sends the header directly without a preflight.
-//! - Requests carrying a non-Vinted `Origin` header are also rejected with `403`.
-//! - Publishing actions (`upload-form-save-button`, `"Hochladen"`, `"Veröffentlichen"`)
-//!   are rejected at validation time with `422` so the bridge can never publish an item.
+//! - Reject foreign web origins. Only the paired tab can acknowledge a dispatched job.
+//! - Save and publish targets are denied. Dynamic fields must be observed in a
+//!   recent snapshot and still be valid controls when the userscript executes.
 
 mod auth;
 mod plan;
@@ -620,7 +620,15 @@ fn save_snapshot_file(out_dir: &Path, snapshot: &DomSnapshot) -> Result<String, 
     let target = out_dir.join(&filename);
     let serialized =
         serde_json::to_string_pretty(snapshot).map_err(|_| "serialize_failed".to_owned())?;
-    File::create_new(&target)
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+        .open(&target)
         .and_then(|mut f| {
             f.write_all(serialized.as_bytes())
                 .and_then(|()| f.write_all(b"\n"))

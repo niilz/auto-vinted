@@ -186,6 +186,14 @@ fn bridge_requires_session_token_and_rejects_foreign_origins() {
     assert_eq!(resp["open_options"], 3);
 
     let saved_path = dir.path().join(saved_name);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            saved_path.metadata().unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
     let saved_json: Value =
         serde_json::from_str(&fs::read_to_string(&saved_path).unwrap()).unwrap();
     assert_eq!(
@@ -326,7 +334,7 @@ fn adapters_reject_navigation_and_report_typed_fields() {
 }
 
 #[test]
-fn rejects_publish_button_click_commands() {
+fn rejects_saving_publishing_and_unobserved_controls() {
     let dir = temp_out_dir("bridge-safety-");
     let server = BridgeServer::bind(BridgeConfig {
         debug_snapshots: false,
@@ -339,14 +347,20 @@ fn rejects_publish_button_click_commands() {
     let addr = server.local_addr();
 
     let handle = thread::spawn(move || {
-        for _ in 0..4 {
+        for _ in 0..8 {
             server.serve_one().unwrap();
         }
     });
 
     let hdr = &[("X-Vinted-Bridge", "1")];
 
-    for forbidden in ["upload-form-save-button", "Hochladen", "Veröffentlichen"] {
+    for forbidden in [
+        "upload-form-save-button",
+        "Hochladen",
+        "Veröffentlichen",
+        "upload-form-save-draft-button",
+        "Entwurf speichern",
+    ] {
         let payload = serde_json::to_string(&BrowserCommand::Click {
             target: forbidden.into(),
             exact: false,
@@ -357,6 +371,21 @@ fn rejects_publish_button_click_commands() {
         assert!(body.contains("publish_action_forbidden"));
     }
 
+    for cmd in [
+        BrowserCommand::PressKey {
+            key: "Enter".into(),
+        },
+        BrowserCommand::Click {
+            target: "other-button".into(),
+            exact: true,
+        },
+    ] {
+        let payload = serde_json::to_string(&cmd).unwrap();
+        assert_eq!(
+            send_http(addr, "POST", "/commands", hdr, Some(&payload)).0,
+            422
+        );
+    }
     // Queue must still be empty.
     let (status, _) = send_http(addr, "GET", "/commands/next", hdr, None);
     assert_eq!(status, 204);

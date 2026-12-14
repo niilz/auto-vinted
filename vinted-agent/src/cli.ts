@@ -69,6 +69,8 @@ function logStep(message: string): void {
 }
 
 async function main(): Promise<void> {
+  // New SQLite transcripts and their sidecars may include private photographs.
+  if (process.platform !== "win32") process.umask(0o077);
   const here = path.dirname(fileURLToPath(import.meta.url));
   const repoRoot = path.resolve(here, "..", "..");
   const opts = parseArgs(process.argv.slice(2));

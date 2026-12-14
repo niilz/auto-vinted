@@ -419,6 +419,18 @@
         el.matches('li,label,[role="menuitem"],[data-testid*="option"]'))
     );
   }
+  function verifyText(target, expected, current) {
+    if (target === "price-input--input") {
+      const cents = (raw) => {
+        const amount = cleanText(raw).replace(/\s*€$/, "").replace(",", ".");
+        return /^\d+(?:\.\d{1,2})?$/.test(amount)
+          ? Math.round(Number(amount) * 100)
+          : NaN;
+      };
+      if (cents(expected) === cents(current)) return;
+    } else if (cleanText(expected) === cleanText(current)) return;
+    throw new Error("Eingabe wurde nicht bestätigt");
+  }
   function setReactInputValue(el, value) {
     if (
       !onDraftPage() ||
@@ -732,6 +744,15 @@
         }
         setReactInputValue(el, cmd.value);
         await sleep(SETTLE_AFTER_TEXT_MS);
+        if (
+          ["title--input", "description--input", "price-input--input"].includes(
+            cmd.target,
+          )
+        ) {
+          const actual = findTextInput(cmd.target);
+          if (!actual) throw new Error("Feld nicht mehr vorhanden");
+          verifyText(cmd.target, cmd.value, actual.value);
+        }
         return {
           detail: `Text gesetzt: ${cmd.target}`,
           snapshot: extractDomSnapshot(`text-${cmd.target}`),

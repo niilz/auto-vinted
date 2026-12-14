@@ -142,7 +142,11 @@ fn rejects_occupied_fields_wrong_pages_and_unexpected_thumbnail_changes() {
     filled
         .fields
         .push(json!({"data_testid":"title--input","value":"Bestehender Artikel"}));
+    let mut existing_brand = filled.clone();
+    existing_brand.fields =
+        vec![json!({"data_testid":"brand-select-dropdown-input","value":"Zara"})];
     for dom in [
+        existing_brand,
         filled,
         snap_with_buttons("https://www.vinted.de/items/123", json!([])),
     ] {

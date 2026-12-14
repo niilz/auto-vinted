@@ -354,12 +354,15 @@ impl BridgeServer {
             .find(|h| h.field.equiv("X-Vinted-TTL-Ms"))
             .and_then(|h| h.value.as_str().parse().ok())
             .unwrap_or(15000);
-        let Some(id) = self
-            .queue
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .enqueue(cmd, Duration::from_millis(ttl))
-        else {
+        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        if !queue.permits_target(&cmd) {
+            drop(queue);
+            respond_json(req, 422, &json!({"error":"not_a_current_form_control"}));
+            return;
+        }
+        let queued = queue.enqueue(cmd, Duration::from_millis(ttl));
+        drop(queue);
+        let Some(id) = queued else {
             respond_json(req, 429, &json!({"error":"busy"}));
             return;
         };

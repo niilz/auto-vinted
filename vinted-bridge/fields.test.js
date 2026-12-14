@@ -13,7 +13,7 @@ function context() {
   vm.runInNewContext(
     script.replace(
       "  function mountPanel()",
-      `Object.assign(globalThis,{executeCommand,handleFor,resolveHandle,selectOption});\n  function mountPanel()`,
+      `Object.assign(globalThis,{executeCommand,handleFor,resolveHandle,selectOption,verifyText});\n  function mountPanel()`,
     ),
     api,
   );
@@ -40,6 +40,17 @@ test("select options must be unique, enabled and exact", () => {
   for (const v of ["Blau", "Ro", ""])
     assert.throws(() => selectOption(items, v));
   assert.throws(() => selectOption([...items, ...items], "Rot"));
+});
+test("rejects reverted edits and accepts localized prices", () => {
+  const { verifyText } = context();
+  assert.throws(() => verifyText("title--input", "Neu", "Alt"));
+  assert.doesNotThrow(() =>
+    verifyText("description--input", "Erste\nZeile", "Erste\r\nZeile"),
+  );
+  assert.doesNotThrow(() =>
+    verifyText("price-input--input", "18,00", "18.00 €"),
+  );
+  assert.throws(() => verifyText("price-input--input", "18,00", "1800"));
 });
 test("no browser commands after navigation", async () => {
   const api = context();

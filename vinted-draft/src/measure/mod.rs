@@ -10,6 +10,8 @@
 pub mod bridge;
 pub mod grid;
 pub mod overlay;
+#[cfg(test)]
+mod properties;
 pub mod provider;
 
 pub use overlay::render_overlay;
@@ -194,7 +196,16 @@ fn resolve_spans(
             warnings.push(format!("invalid_points:{}", req.label));
             continue;
         }
-        let value_cm = scale.map(|s| round_decimals(s.px_to_cm(value_px), 1));
+        // Even finite marks can make the division overflow or round to zero.
+        let value_cm = scale.and_then(|s| {
+            let cm = round_decimals(s.px_to_cm(value_px), 1);
+            if cm.is_finite() && cm > 0.0 {
+                Some(cm)
+            } else {
+                warnings.push(format!("invalid_centimeters:{}", req.label));
+                None
+            }
+        });
         resolved.push(Measurement {
             label: req.label.clone(),
             value_cm,
@@ -241,5 +252,10 @@ fn to_u32_point([x, y]: [f64; 2], [w, h]: [u32; 2]) -> [u32; 2] {
 
 fn round_decimals(value: f64, places: i32) -> f64 {
     let factor = 10.0_f64.powi(places);
-    (value * factor).round() / factor
+    let scaled = value * factor;
+    if scaled.is_finite() {
+        scaled.round() / factor
+    } else {
+        value
+    }
 }

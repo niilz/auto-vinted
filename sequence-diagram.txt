@@ -1,128 +1,44 @@
-    ┌───────────────────────┐                  ┌─────────────────────┐                      ┌───────────────────┐                  ┌─────────────────────────┐            ┌───────────────────┐
-    │  Foto - Input - Agent │                  │ Rust - vinted-draft │                      │        JEV        │                  │ Firefox - Violentmonkey │            │  Vinted - Website │
-    │     (not impl yet)    │                  │ (HTTP-Bridge :4720) │                      │ (typesafe-ai-sdk) │                  │ (vinted-bridge.user.js) │            │    (/items/new)   │
-    └───────────┬───────────┘                  └──────────┬──────────┘                      └─────────┬─────────┘                  └────────────┬────────────┘            └─────────┬─────────┘
-                │                                         │                                           │                                         │                                   │
-                │       Fotos (+ opt. Titel/Preis/…)      │                                           │                                         │                                   │
-                ├────────────────────────────────────────▶│                                           │                                         │                                   │
-                │                                         │                                           │                                         │                                   │
-                │                                         │        Übersichtsfoto (Noul + Box)        │                                         │                                   │
-                │                                         ├──────────────────────────────────────────▶│                                         │                                   │
-                │                                         │                               ┌───────────┴───────────┐                             │                                   │
-                │                                         │                               │ Finde Zollstock-Box & │                             │                                   │
-                │                                         │                               │   Kleidungsstück-Box  │                             │                                   │
-                │                                         │                               └───────────┬───────────┘                             │                                   │
-                │                                         │          ruler_box & garment_box          │                                         │                                   │
-                │                                         │◀──────────────────────────────────────────┤                                         │                                   │
-                │                                         │                                           │                                         │                                   │
-                │                          ┌──────────────┴──────────────┐                            │                                         │                                   │
-                │                          │ Schneide Zollstock lokal ab │                            │                                         │                                   │
-                │                          │ (EXIF-frei, ohne Overwrite) │                            │                                         │                                   │
-                │                          └──────────────┬──────────────┘                            │                                         │                                   │
-                │                                         │                                           │                                         │                                   │
-                │                                         │          Fotos (ohne Zollstock) +         │                                         │                                   │
-                │                                         │        Titel / Beschreibung / Preis       │                                         │                                   │
-                │                                         ├───────────────────────────────────────────┼────────────────────────────────────────▶│                                   │
-                │                                         │                                           │                                         │   Upload (DataTransfer) & Inputs  │
-                │                                         │                                           │                                         ├──────────────────────────────────▶│
-                │                                         │                                           │                                         │      Thumbnails & DOM-Status      │
-                │                                         │                                           │                                         │◀──────────────────────────────────┤
-                │                                         │                                           │      verifizierte Thumbnails & DOM      │                                   │
-                │                                         │◀──────────────────────────────────────────┼─────────────────────────────────────────┤                                   │
-                │                                         │                                           │                                         │                                   │
-                │                               ┌─────────┼───────────────────────────────────────────┼─────────────────────────────────────────┼───────────────────────────────────┼─────────┐
-                │                               │   LOOP  │ Kategoriebaum bis Endkategorie            │                                         │                                   │         │
-                │                               │         │ (Ebene 0 fest 'Herren', 0 JEV-Calls)      │                                         │                                   │         │
-                │                               │         │                                           │                                         │                                   │         │
-                │                               │         │       öffne/lese catalog-* Optionen       │                                         │                                   │         │
-                │                               │         ├───────────────────────────────────────────┼────────────────────────────────────────▶│                                   │         │
-                │                               │         │                                           │                                         │           lese Live-DOM           │         │
-                │                               │         │                                           │                                         ├──────────────────────────────────▶│         │
-                │                               │         │                                           │                                         │      catalog-* Buttons/Radios     │         │
-                │                               │         │                                           │                                         │◀──────────────────────────────────┤         │
-                │                               │         │                                           │          aktuelle Live-Optionen         │                                   │         │
-                │                               │         │◀──────────────────────────────────────────┼─────────────────────────────────────────┤                                   │         │
-                │                               │         │         ab Ebene 1: Noul + Choice         │                                         │                                   │         │
-                │                               │         ├──────────────────────────────────────────▶│                                         │                                   │         │
-                │                               │         │         gewählte Kategorie (≥ 0.7)        │                                         │                                   │         │
-                │                               │         │◀──────────────────────────────────────────┤                                         │                                   │         │
-                │                               │         │            klicke catalog-<id>            │                                         │                                   │         │
-                │                               │         ├───────────────────────────────────────────┼────────────────────────────────────────▶│                                   │         │
-                │                               │         │                                           │                                         │           klicke Element          │         │
-                │                               │         │                                           │                                         ├──────────────────────────────────▶│         │
-                │                               │         │                                           │                                         │         neuer DOM-Zustand         │         │
-                │                               │         │                                           │                                         │◀──────────────────────────────────┤         │
-                │                               │         │                                           │    verifiziere Ebenenwechsel / Blatt    │                                   │         │
-                │                               │         │◀──────────────────────────────────────────┼─────────────────────────────────────────┤                                   │         │
-                │                               └─────────┼───────────────────────────────────────────┼─────────────────────────────────────────┼───────────────────────────────────┼─────────┘
-                │                                         │                                           │                                         │                                   │
-                │                               ┌─────────┼───────────────────────────────────────────┼─────────────────────────────────────────┼───────────────────────────────────┼─────────┐
-                │                               │   LOOP  │ Dynamische Felder                         │                                         │                                   │         │
-                │                               │         │ (Materialien, Farben, Größe, Marke)       │                                         │                                   │         │
-                │                               │         │                                           │                                         │                                   │         │
-                │                               │         │       öffne Dropdown & lese Optionen      │                                         │                                   │         │
-                │                               │         ├───────────────────────────────────────────┼────────────────────────────────────────▶│                                   │         │
-                │                               │         │                                           │                                         │           öffne Dropdown          │         │
-                │                               │         │                                           │                                         ├──────────────────────────────────▶│         │
-                │                               │         │                                           │                                         │        Checkbox-/Radio-IDs        │         │
-                │                               │         │                                           │                                         │◀──────────────────────────────────┤         │
-                │                               │         │                                           │           echte Live-Optionen           │                                   │         │
-                │                               │         │◀──────────────────────────────────────────┼─────────────────────────────────────────┤                                   │         │
-                │                               │         │      Etikett-Scan/Crop + Noul/Choice      │                                         │                                   │         │
-                │                               │         ├──────────────────────────────────────────▶│                                         │                                   │         │
-                │                               │         │           bestätigte Auswahl(en)          │                                         │                                   │         │
-                │                               │         │◀──────────────────────────────────────────┤                                         │                                   │         │
-                │                               │         │         klicke/tippe (Auto-Reopen)        │                                         │                                   │         │
-                │                               │         ├───────────────────────────────────────────┼────────────────────────────────────────▶│                                   │         │
-                │                               │         │                                           │                                         │         setze & prüfe DOM         │         │
-                │                               │         │                                           │                                         ├──────────────────────────────────▶│         │
-                │                               │         │                                           │                                         │             DOM-Status            │         │
-                │                               │         │                                           │                                         │◀──────────────────────────────────┤         │
-                │                               │         │                                           │        verifizierter Feldzustand        │                                   │         │
-                │                               │         │◀──────────────────────────────────────────┼─────────────────────────────────────────┤                                   │         │
-                │                               └─────────┼───────────────────────────────────────────┼─────────────────────────────────────────┼───────────────────────────────────┼─────────┘
-                │                                         │                                           │                                         │                                   │
-                │                                         │      lese measurement-*--input Felder     │                                         │                                   │
-                │                                         ├───────────────────────────────────────────┼────────────────────────────────────────▶│                                   │
-                │                                         │                                           │                                         │           lese Live-DOM           │
-                │                                         │                                           │                                         ├──────────────────────────────────▶│
-                │                                         │                                           │                                         │        benötigte Maßfelder        │
-                │                                         │                                           │                                         │◀──────────────────────────────────┤
-                │                                         │                                           │      required_fields (je nach Typ)      │                                   │
-                │                                         │◀──────────────────────────────────────────┼─────────────────────────────────────────┤                                   │
-                │                                         │                                           │                                         │                                   │
-                │       --measure-cmd (1× gebündelt)      │                                           │                                         │                                   │
-                │◀────────────────────────────────────────┤                                           │                                         │                                   │
-   ┌────────────┴────────────┐                            │                                           │                                         │                                   │
-   │ Lese Zollstockstriche & │                            │                                           │                                         │                                   │
-   │  genaue Messpunkte für  │                            │                                           │                                         │                                   │
-   │   alle required_fields  │                            │                                           │                                         │                                   │
-   └────────────┬────────────┘                            │                                           │                                         │                                   │
-                │          { ruler_marks, spans }         │                                           │                                         │                                   │
-                ├────────────────────────────────────────▶│                                           │                                         │                                   │
-                │                                         │                                           │                                         │                                   │
-                │                          ┌──────────────┴──────────────┐                            │                                         │                                   │
-                │                          │  Berechne px_per_cm & alle  │                            │                                         │                                   │
-                │                          │  Maße deterministisch in cm │                            │                                         │                                   │
-                │                          │     (+ opt. Overlay-PNG)    │                            │                                         │                                   │
-                │                          └──────────────┬──────────────┘                            │                                         │                                   │
-                │                                         │                                           │                                         │                                   │
-                │                                         │     trage Maße (+ opt. Paketgröße) ein    │                                         │                                   │
-                │                                         ├───────────────────────────────────────────┼────────────────────────────────────────▶│                                   │
-                │                                         │                                           │                                         │            setze Inputs           │
-                │                                         │                                           │                                         ├──────────────────────────────────▶│
-                │                                         │                                           │                                         │             DOM-Status            │
-                │                                         │                                           │                                         │◀──────────────────────────────────┤
-                │                                         │                                           │    verifiziert (Fehlendes = Hinweis)    │                                   │
-                │                                         │◀──────────────────────────────────────────┼─────────────────────────────────────────┤                                   │
-                │                                         │                                           │                                         │                                   │
-                │                                         │   opt. (--save-draft): Entwurf speichern  │                                         │                                   │
-                │                                         ├───────────────────────────────────────────┼────────────────────────────────────────▶│                                   │
-                │                                         │                                           │                                         │      klicke Entwurf speichern     │
-                │                                         │                                           │                                         ├──────────────────────────────────▶│
-                │                                         │                                           │                                         │                     ┌─────────────┴─────────────┐
-                │                                         │                                           │                                         │                     │    NIEMALS 'Hochladen'    │
-                │                                         │                                           │                                         │                     │ (Veröffentlichen manuell) │
-                │                                         │                                           │                                         │                     └─────────────┬─────────────┘
-                │                                         │                                           │                                         │                                   │
-                ▼                                         ▼                                           ▼                                         ▼                                   ▼
+sequenceDiagram
+    actor User as Benutzer
+    participant Agent as vinted-agent
+    participant Vision as Vision-Modell
+    participant Rust as vinted-draft
+    participant Jev as TypeSafe
+    participant Bridge as Lokale Bridge
+    participant Firefox as Firefox / Userscript
+
+    User->>Bridge: start-bridge.sh (neuer Sitzungsschlüssel)
+    User->>Firefox: Leeren Tab über Violentmonkey koppeln
+    Firefox->>Bridge: Authentifizierte Abfrage mit Tab-ID
+    User->>Agent: Fotos freigeben, optional Preis
+    Agent->>Rust: bridge-exec inspect
+    Rust->>Bridge: Formular prüfen, Agentenlauf binden
+    Agent->>Rust: preview (lokal, metadatenfrei)
+    Agent->>Vision: Freigegebene Vorschaubilder, Textauftrag
+    Vision-->>Agent: Titel und Beschreibung, Tool-Argumente
+    Agent->>Rust: create
+    Rust->>Bridge: Leeres Formular prüfen
+    Rust->>Jev: Übersichtsbild analysieren
+    Rust->>Rust: Ggf. Zollstock entfernen
+    loop Fotos, Text und Kategorie
+        Rust->>Bridge: Ein Befehl pro Schritt
+        Firefox->>Bridge: Befehl abholen
+        Firefox->>Firefox: Live-Element prüfen und bedienen
+        Firefox->>Bridge: Quittung und aktueller DOM-Zustand
+        Bridge-->>Rust: Ergebnis
+    end
+    Rust->>Jev: Auswahl aus aktuellen Formularoptionen
+    Rust->>Bridge: Attribute und Paketgröße eintragen
+    Rust-->>Agent: Bericht und ggf. Messgitter
+    opt Dynamische Maße erforderlich
+        Agent->>Vision: Freigegebene Gitter und Messanleitung
+        Vision-->>Agent: Zollstockmarken und Endpunkte
+        Agent->>Rust: measure, danach auto-measurements
+        Rust->>Bridge: Berechnete Maße eintragen
+    end
+    opt Weitere Felder oder Korrekturen
+        Agent->>Rust: Live-Feld prüfen und auswählen
+        Rust->>Bridge: Aktuelle ID oder Handle
+    end
+    Agent-->>User: Bericht mit Warnungen und Schätzungen
+    User->>Firefox: Selbst prüfen und ggf. als Entwurf speichern

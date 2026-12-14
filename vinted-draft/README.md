@@ -1,74 +1,43 @@
 # vinted-draft
 
-Lokaler Rust-Core und CLI für automatisierte Vinted-Entwürfe auf `https://www.vinted.de/items/new` — gesteuert über eine lokale HTTP-DOM-Bridge (`vinted-bridge/vinted-bridge.user.js`) und Jev (`typesafe-ai-sdk`, `jev-1.14.0`). **Veröffentlicht niemals automatisch** (`Hochladen` ist hart blockiert).
+Rust-Bibliothek und CLI für das Vinted-Formular. [Gesamtstart](../README.md) · [Modulplan](ARCHITEKTUR.md) · [Browser koppeln](../vinted-bridge/README.md).
 
-Siehe auch: [Architektur & Modulübersicht](ARCHITEKTUR.md) und [Sequenzdiagramm](../sequence-diagram.txt).
+Die folgenden Beispiele laufen aus `vinted-draft/`. `cargo run --locked -- --help` und `cargo run --locked -- create --help` zeigen alle Optionen. CLI und Agent sind alternative Bedienwege: in derselben Bridge-Sitzung nicht abwechseln.
 
-## Setup & Offline-Tests
+## Formular vorbereiten
 
-```sh
-cd vinted-draft
-test -e .env || cp .env.example .env
-# .env wird automatisch geladen (Prozessvariablen haben Vorrang):
-cargo run -- check-config
-cargo test --offline --locked --all-targets
-cd .. && node --test vinted-bridge/*.test.js
-```
-
-Für Live-Jev-Aufrufe wird `TYPESAFE_API_KEY` (oder `JEV_API_KEY`) in `.env` oder der Umgebung benötigt.
-
-## Standard-Workflow (End-to-End mit Firefox-Bridge)
-
-### 1. Lokale Bridge starten
-In einem Terminal (oder einfach `./scripts/start-bridge.sh` vom Repo-Stamm):
+Nach dem Koppeln des leeren Formulars, ohne gleichzeitig laufenden Agenten:
 
 ```sh
-cd vinted-draft
-cargo run -- bridge --addr [::]:4720 --out-dir ../tmp/vinted-dom
+cargo run --locked -- bridge-exec inspect
+cargo run --locked -- create \
+  --photo ../tmp/shirt.jpg --photo ../tmp/etikett.jpg \
+  --root Herren --title 'Grünes Langarmshirt' \
+  --description 'Grünes Langarmshirt mit Rundhalsausschnitt.' --price 18
 ```
 
-Im macOS-Firefox muss [`../vinted-bridge/vinted-bridge.user.js`](../vinted-bridge/vinted-bridge.user.js) (`v0.7.2`) in Violentmonkey aktiv und `https://www.vinted.de/items/new` geöffnet sein.
+Das erste Foto dient als Übersicht. Der erkannte Zollstock wird nach Möglichkeit lokal entfernt, ohne das Original zu überschreiben. `--overview` ermöglicht eine separate Messvorlage. Jev benötigt `TYPESAFE_API_KEY` oder `JEV_API_KEY` in der Umgebung oder der lokalen `.env`. Preise sind positive Eurobeträge mit maximal zwei Nachkommastellen.
 
-### 2. Kompletten Entwurf erstellen (`create`)
-Ein einziger Befehl übernimmt Zollstock-Erkennung + lokalen Zuschnitt (`analyze` + `crop`), verifizierten Foto-Upload, Texte, dynamischen Kategoriebaum (`Herren` fest auf Ebene 0), Materialien, Marken-/Größen-Etiketten, Zustand, Farben, Auslesen von „Ratgeber zum Ausmessen“, späte Messung via `--measure-cmd` und optionales `Entwurf speichern`:
+Der JSON-Bericht auf stdout enthält die angewandten Werte, Warnungen und `session_dir`. Bei `pending_measurements` müssen die aufgeführten Gitterbilder abgelesen werden. Die verwendeten Pixel beziehen sich auf das ausgerichtete Original, nicht die skalierte Vorschau. Die CLI speichert keinen Entwurf; `draft_saved` bleibt aus Kompatibilitätsgründen `false`.
+
+## Einzelne Schritte
 
 ```sh
-cd vinted-draft
-cargo run -- create \
-  --photo ../tmp/cos-oberteil-mit-zollstock.jpg \
-  --photo ../tmp/cos-material-label.jpg \
-  --root Herren \
-  --title "COS Herren Langarmshirt in Dunkelgrün" \
-  --description "…" \
-  --price 18
+cargo run --locked -- analyze ../tmp/shirt.jpg > ../tmp/analysis.json
+cargo run --locked -- crop ../tmp/shirt.jpg ../tmp/analysis.json --out ../tmp/cropped.jpg
+cargo run --locked -- grid ../tmp/shirt.jpg ../tmp/analysis.json --out-dir ../tmp/grid
+cargo run --locked -- measure ../tmp/shirt.jpg ../tmp/analysis.json \
+  --input ../tmp/points.json --overlay ../tmp/overlay.png > ../tmp/measure-report.json
+cargo run --locked -- bridge-exec auto-measurements --report ../tmp/measure-report.json
 ```
 
-- **Späte Messung via Rust-Koordinatengitter (`pending_measurements`):** Wenn kein `--measure-cmd` übergeben wird, liest `create` nach der Kategoriewahl alle freigeschalteten `measurement-*--input`-Felder + Vinteds „Ratgeber zum Ausmessen“ aus und rendert in reinem Rust (`src/measure/grid.rs`) 3 beschriftete Original-Pixel-Gitter-PNGs (`grid-ruler-left.png`, `grid-ruler-right.png`, `grid-garment.png`). Der laufende Agent (`agy` / `Hermes`) liest `{ ruler_marks, spans }` direkt ab und ruft `measure` + `bridge-exec auto-measurements` auf.
-- **Optional `--measure-cmd`:** Für externe/automatisierte Mess-Provider weiterhin unterstützt (`{ photo, image_size, ruler_box, required_fields, measurement_guide }` auf `stdin` → `{ ruler_marks, spans }` auf `stdout`).
-- **`--save-draft`:** Speichert optional als Entwurf (`upload-form-save-draft-button`). Ohne Flag bleibt das Formular ungespeichert zur Prüfung im Browser offen.
-- **JSON-Report (`stdout`):** Enthält alle verifizierten Felder sowie `warnings` für bewusst offen gelassene Angaben (z. B. fehlendes Größen-Etikett).
+Beispiel für `points.json` (durch Ablesungen aus dem **eigenen** Foto ersetzen):
 
-## Atomare Einzelbefehle (für Debugging & Agent-Nachbesserung)
-
-Alle Schritte sind auch einzeln aufrufbar, ohne einen ganzen Lauf neu starten zu müssen:
-
-```sh
-# Bildanalyse, lokaler Zuschnitt & deterministische Messung (ohne Browser):
-cargo run -- analyze ../tmp/foto.jpg > ../tmp/analysis.json
-cargo run -- crop ../tmp/foto.jpg ../tmp/analysis.json --out ../tmp/cropped.jpg
-cargo run -- measure ../tmp/foto.jpg ../tmp/analysis.json --input ../tmp/measure_input.json --overlay ../tmp/overlay.png
-
-# Live-DOM-Einzelschritte gegen die laufende Bridge:
-cargo run -- bridge-exec inspect [NOTE]
-cargo run -- bridge-exec auto-category ../tmp/cropped.jpg --root Herren
-cargo run -- bridge-exec auto-materials ../tmp/cropped.jpg ../tmp/label.jpg
-cargo run -- bridge-exec auto-labels ../tmp/cropped.jpg ../tmp/label.jpg
-cargo run -- bridge-exec auto-attributes ../tmp/cropped.jpg [--brand …] [--size …] [--condition …]
-cargo run -- bridge-exec auto-measurements --report ../tmp/measure-report.json
-cargo run -- bridge-exec package-size Mittel
-cargo run -- bridge-exec save-draft
+```json
+{
+  "ruler_marks": [{"cm":10,"at":[100,40]}, {"cm":60,"at":[1100,40]}],
+  "spans": [{"label":"Schulterweite","from":[180,350],"to":[1020,350]}]
+}
 ```
 
-## Legacy / Fallback (macOS Computer-Use)
-
-`gui-probe` und `gui-fill` stammen aus dem früheren macOS-Screenshot-/Klick-Ansatz und bleiben als Fallback im Code erhalten (`cargo test --locked --test gui_probe --test gui_fill`). Für den normalen Betrieb wird stattdessen die Violentmonkey-DOM-Bridge (`bridge` + `create`) verwendet.
+`preview`, `crop`, `grid` und `measure` benötigen keine Modellverbindung. `preview` schreibt binäres JPEG statt JSON. `bridge-exec` nutzt die lokale HTTP-Bridge. Die früheren macOS-Screenshot-, Shell-Mess- und Speicherbefehle sind entfallen.

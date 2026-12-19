@@ -13,6 +13,7 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createOAuthModels } from "./auth.js";
 import { Review } from "./review.js";
+import { CorrectionBudget, validateForm } from "./validation.js";
 import {
   createVintedExtension,
   defaultRunner,
@@ -184,7 +185,10 @@ async function main(): Promise<void> {
     }
   });
 
-  const runTurn = async (userText: string) => {
+  const runTurn = async (
+    userText: string,
+    budget?: CorrectionBudget,
+  ): Promise<void> => {
     const sub = await root.submit(
       { type: "input", content: userText },
       context,
@@ -200,7 +204,37 @@ async function main(): Promise<void> {
         .filter((b) => b.type === "text")
         .map((b) => b.text)
         .join("\n");
-      console.log(`\n${texts}\n`);
+      let verdict =
+        "⚠️ Kein verifizierter Abschluss. Bitte Formular in Firefox prüfen.";
+      if (binding.expected) {
+        let open: string[] | undefined;
+        try {
+          const observed = JSON.parse(
+            formatRunOutput(
+              await run(
+                ["bridge-exec", "inspect"],
+                path.join(repoRoot, "vinted-draft"),
+              ),
+            ),
+          );
+          binding.check(observed.snapshot);
+          open = validateForm(observed, binding.expected, binding.steps());
+          verdict = open.length
+            ? `⚠️ Offen oder nicht bestätigt: ${open.join(", ")}`
+            : "Alle geprüften Felder bestätigt. Bitte in Firefox selbst prüfen und ggf. speichern.";
+        } catch {
+          verdict =
+            "⚠️ Abschlussprüfung nicht möglich. Sitzung und Formular manuell prüfen.";
+        }
+        if (open && budget?.allow(open)) {
+          logStep(verdict);
+          return runTurn(
+            "Prüfe mit vinted_inspect erneut die aktuellen offenen Felder. Bearbeite nur noch lösbare Lücken. Keine bereits bestätigten Felder überschreiben, keine Uploads wiederholen, fehlende Nachweise nicht erfinden. Wenn keine sichere Änderung möglich ist, nenne die fehlenden Angaben.",
+            budget,
+          );
+        }
+      }
+      console.log(`\n${texts}\n\n[Formularprüfung] ${verdict}`);
       if (review.notice()) console.log(review.notice());
     } else {
       console.error(
@@ -230,7 +264,7 @@ async function main(): Promise<void> {
       ]
         .filter(Boolean)
         .join("\n");
-      await runTurn(initial);
+      await runTurn(initial, new CorrectionBudget());
     }
 
     while (true) {

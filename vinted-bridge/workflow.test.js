@@ -25,7 +25,9 @@ test(
     fs.mkdirSync(path.join(root, "tmp"), { recursive: true });
     const home = fs.mkdtempSync(path.join(root, "tmp", "bridge-test-"));
     const env = { HOME: home, VINTED_RUN_ID: "first" };
-    const options = { env, cwd: home, timeout: 5000 };
+    const cwd = path.join(home, "vinted-draft");
+    fs.mkdirSync(cwd);
+    const options = { env, cwd, timeout: 5000 };
     const server = spawn(
       binary,
       ["bridge", "--addr", "127.0.0.1:0", "--out-dir", path.join(home, "dom")],
@@ -63,28 +65,49 @@ test(
       dispatchEvent() {},
       getBoundingClientRect: () => ({ width: 100, height: 20 }),
     };
+    const attempts = [];
+    function field(name, props = {}) {
+      return {
+        ...title,
+        getAttribute: (key) => (key === "data-testid" ? name : null),
+        ...props,
+      };
+    }
+    const listing = field("title--input");
+    const description = field("description--input", { tagName: "TEXTAREA" });
+    const price = field("price-input--input", {
+      blur() {
+        attempts.push(this.value);
+        this.value = /^\d+$/.test(this.value) ? this.value + ",00 €" : "NaN €";
+      },
+    });
+    const controls = [listing, description, price];
     const context = {
       token,
-      title,
       File,
       Event,
       crypto,
       atob,
       CSS: { escape: (v) => v },
       window: {
-        location: { origin: "https://www.vinted.de", pathname: "/items/new" },
+        location: new URL("https://www.vinted.de/items/new"),
+        HTMLTextAreaElement: class {},
         getComputedStyle: () => ({}),
         HTMLInputElement: class {},
       },
       document: {
         readyState: "loading",
         addEventListener() {},
+        title: "Vinted",
         querySelector: (s) =>
           s.includes("add-photos-input")
             ? input
-            : s.includes("title--input")
-              ? title
-              : null,
+            : (controls.find((c) =>
+                s.includes(c.getAttribute("data-testid")),
+              ) ?? null),
+        querySelectorAll: (s) =>
+          s.startsWith("input, textarea, select") ? controls : [],
+        getElementById: () => null,
       },
       DataTransfer: class {
         files = [];
@@ -113,7 +136,7 @@ test(
       .replace("http://127.0.0.1:4720", url)
       .replace(
         "  function mountPanel()",
-        `sessionToken=token; sleep=async()=>{};extractDomSnapshot=()=>({url:'https://www.vinted.de/items/new',title:'Vinted',captured_at:'now',fields:[{data_testid:'title--input',value:title.value}]});Object.assign(globalThis,{bridgeRequest,executeCommand});\n  function mountPanel()`,
+        `sessionToken=token; sleep=async()=>{};Object.assign(globalThis,{bridgeRequest,executeCommand,extractDomSnapshot});\n  function mountPanel()`,
       );
     vm.runInNewContext(source, context);
     async function run(args) {
@@ -131,10 +154,21 @@ test(
       while (!done) {
         const job = await context.bridgeRequest("GET", "/commands/next");
         if (job) {
-          const result = await context.executeCommand(job.command);
+          let result;
+          try {
+            result = {
+              ok: true,
+              ...(await context.executeCommand(job.command)),
+            };
+          } catch (error) {
+            result = {
+              ok: false,
+              detail: error.message,
+              snapshot: context.extractDomSnapshot("failed"),
+            };
+          }
           await context.bridgeRequest("POST", "/commands/result", {
             id: job.id,
-            ok: true,
             ...result,
           });
         }
@@ -142,10 +176,55 @@ test(
       }
       return child;
     }
-    const result = await run(["create", "--title", "Blaue Jacke"]);
+    const full = "Blaue Jacke mit Kapuze. ".repeat(7) + "\n\nFür den Herbst.";
+    const result = await run([
+      "create",
+      "--title",
+      "Blaue Jacke",
+      "--description",
+      full,
+      "--price",
+      "18",
+    ]);
     assert.equal(result.code, undefined, result.stderr);
-    assert.equal(title.value, "Blaue Jacke");
+    assert.equal(listing.value, "Blaue Jacke");
+    assert.equal(description.value, full);
+    assert.equal(price.value, "18,00 €");
+    assert.deepEqual(attempts, ["18"]);
+    assert.equal(JSON.parse(result.stdout).steps.Preis, "verified");
+    const observed = JSON.parse((await run(["bridge-exec", "inspect"])).stdout);
+    assert.equal(observed.snapshot.fields[1].value, full);
     assert.equal(JSON.parse(result.stdout).draft_saved, false);
+    // A category change can replace the whole field set. Never keep a fixed
+    // shirt/jeans catalog in the implementation or reuse stale handles.
+    for (const [category, measurements] of [
+      ["Hemd", ["Schulterweite", "Ärmellänge"]],
+      ["Jeans", ["Bundweite", "Innenbeinlänge"]],
+      ["Schal", []],
+    ]) {
+      controls.splice(
+        3,
+        controls.length,
+        ...measurements.map((name, i) =>
+          field(`measurement-${category}-${i}--input`, {
+            required: true,
+            getAttribute: (key) =>
+              key === "data-testid"
+                ? `measurement-${category}-${i}--input`
+                : key === "aria-label"
+                  ? name
+                  : null,
+          }),
+        ),
+      );
+      const current = JSON.parse(
+        (await run(["bridge-exec", "inspect"])).stdout,
+      );
+      assert.deepEqual(
+        current.open_fields.map((f) => f.label),
+        measurements,
+      );
+    }
     const photo = path.join(home, "private.ppm");
     fs.writeFileSync(photo, "P3\n2 1\n255\n255 0 0 0 255 0\n");
     const attached = await run(["bridge-exec", "photo", photo]);
@@ -154,7 +233,7 @@ test(
     assert.equal(input.files[0].type, "image/jpeg");
     const repeated = await run(["create", "--title", "Zweiter Artikel"]);
     assert.notEqual(repeated.code, undefined);
-    assert.equal(title.value, "Blaue Jacke");
+    assert.equal(listing.value, "Blaue Jacke");
     await assert.rejects(
       promisify(execFile)(binary, ["bridge-exec", "--url", url, "inspect"], {
         ...options,

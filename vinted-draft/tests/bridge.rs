@@ -222,7 +222,7 @@ fn command_queue_binds_one_tab_and_keeps_snapshots_in_memory() {
     let addr = server.local_addr();
 
     let handle = thread::spawn(move || {
-        for _ in 0..10 {
+        for _ in 0..11 {
             server.serve_one().unwrap();
         }
     });
@@ -255,17 +255,17 @@ fn command_queue_binds_one_tab_and_keeps_snapshots_in_memory() {
     assert_eq!(status, 202);
     let enqueued: Value = serde_json::from_str(&body).unwrap();
     let cmd_id = enqueued["id"].as_u64().unwrap();
-    assert_eq!(enqueued["status"], "pending");
+    assert_eq!(enqueued["status"], "queued");
 
     assert_eq!(
         send_http(addr, "POST", "/commands", hdr, Some(&enqueue_body)).0,
         429
     );
-    // 3. Poll command status before execution -> pending
+    // 3. Poll command status before execution -> queued
     let (status, body) = send_http(addr, "GET", &format!("/commands/{cmd_id}"), hdr, None);
     assert_eq!(status, 200);
-    let pending: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(pending["status"], "pending");
+    let queued: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(queued["status"], "queued");
 
     // 4. Userscript polls /commands/next -> gets command once
     let (status, body) = send_http(addr, "GET", "/commands/next", hdr, None);
@@ -274,6 +274,12 @@ fn command_queue_binds_one_tab_and_keeps_snapshots_in_memory() {
     assert_eq!(popped["id"], cmd_id);
     assert_eq!(popped["command"]["op"], "click");
     assert_eq!(popped["command"]["target"], "catalog-select-dropdown-input");
+
+    // 4b. Poll command status after pop -> in_flight
+    let (status, body) = send_http(addr, "GET", &format!("/commands/{cmd_id}"), hdr, None);
+    assert_eq!(status, 200);
+    let in_flight: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(in_flight["status"], "in_flight");
 
     // 5. Queue is now empty -> 204
     let (status, _) = send_http(addr, "GET", "/commands/next", hdr, None);
@@ -465,6 +471,49 @@ fn bridge_client_executes_attach_photo_and_waits_for_outcome() {
     assert_eq!(outcome.detail, "attached 1 photo");
 
     worker_handle.join().unwrap();
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    srv_handle.join().unwrap();
+}
+
+#[test]
+fn bridge_client_reports_timeout_instead_of_404_when_userscript_does_not_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Arc::new(
+        BridgeServer::bind(BridgeConfig {
+            debug_snapshots: false,
+            token: TOKEN.parse().unwrap(),
+            addr: "127.0.0.1:0".into(),
+            plan: sample_plan(),
+            out_dir: dir.path().to_path_buf(),
+        })
+        .unwrap(),
+    );
+    let addr = server.local_addr();
+
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_srv = Arc::clone(&stop);
+    let srv = Arc::clone(&server);
+    let srv_handle = thread::spawn(move || {
+        while !stop_srv.load(std::sync::atomic::Ordering::Acquire) {
+            srv.serve_timeout(Duration::from_millis(20)).unwrap();
+        }
+    });
+
+    let client = BridgeClient::new(format!("http://{addr}"), TOKEN.parse().unwrap()).unwrap();
+    let err = client
+        .exec(
+            &BrowserCommand::InspectDom {
+                note: "timeout-check".into(),
+            },
+            Duration::from_millis(120),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("Zeitüberschreitung"),
+        "expected timeout error, got: {err}"
+    );
+
     stop.store(true, std::sync::atomic::Ordering::Release);
     srv_handle.join().unwrap();
 }

@@ -1,8 +1,10 @@
+mod common;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
+use common::{QueueBridge, mock_client};
 use image::{ImageReader, Rgb, RgbImage};
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
     fs,
     io::Cursor,
     path::{Path, PathBuf},
@@ -13,10 +15,9 @@ use std::{
     thread,
     time::Duration,
 };
-use typesafe::{Client, RetryPolicy};
 use vinted_draft::bridge::DomSnapshot;
 use vinted_draft::materials::{
-    MaterialAnalysis, MaterialBridge, MaterialMatch, MaterialOptionsConfig, analyze_materials,
+    MaterialAnalysis, MaterialMatch, MaterialOptionsConfig, analyze_materials,
     apply_materials_to_bridge, extract_material_options,
 };
 
@@ -32,15 +33,6 @@ fn temp_dir(prefix: &str) -> tempfile::TempDir {
 fn write_test_photo(path: &Path, width: u32, height: u32, color: [u8; 3]) {
     let img = RgbImage::from_fn(width, height, |_, _| Rgb(color));
     img.save(path).unwrap();
-}
-
-fn mock_client(server: &tiny_http::Server) -> typesafe::blocking::Client {
-    Client::builder()
-        .base_url(format!("http://{}", server.server_addr()))
-        .api_key("offline-only")
-        .retry(RetryPolicy::none())
-        .build_blocking()
-        .unwrap()
 }
 
 fn respond_answers(req: tiny_http::Request, answers: Value) {
@@ -413,55 +405,6 @@ fn no_label_photo_found_skips_material_matching_cleanly() {
     assert!(report.warnings.iter().any(|w| w.contains("Etikett")));
 }
 
-struct FakeMaterialBridge {
-    states: VecDeque<DomSnapshot>,
-    clicks: Vec<String>,
-    keys: Vec<String>,
-}
-
-impl FakeMaterialBridge {
-    fn new(states: Vec<DomSnapshot>) -> Self {
-        Self {
-            states: states.into(),
-            clicks: Vec::new(),
-            keys: Vec::new(),
-        }
-    }
-}
-
-impl MaterialBridge for FakeMaterialBridge {
-    fn inspect(
-        &mut self,
-        _note: &str,
-    ) -> Result<DomSnapshot, Box<dyn std::error::Error + Send + Sync>> {
-        self.states
-            .pop_front()
-            .ok_or_else(|| "Keine weiteren FakeMaterialBridge-Snapshots".into())
-    }
-
-    fn click_id(
-        &mut self,
-        target_id: &str,
-    ) -> Result<DomSnapshot, Box<dyn std::error::Error + Send + Sync>> {
-        self.clicks.push(target_id.to_owned());
-        self.states
-            .front()
-            .cloned()
-            .ok_or_else(|| "Kein Snapshot nach Klick".into())
-    }
-
-    fn press_key(
-        &mut self,
-        key: &str,
-    ) -> Result<DomSnapshot, Box<dyn std::error::Error + Send + Sync>> {
-        self.keys.push(key.to_owned());
-        self.states
-            .front()
-            .cloned()
-            .ok_or_else(|| "Kein Snapshot nach Taste".into())
-    }
-}
-
 fn mat_snap(cotton_checked: bool, elastane_checked: bool, open: bool) -> DomSnapshot {
     let fields = if open {
         json!([
@@ -512,7 +455,7 @@ fn fake_analysis(selected: Vec<(&str, &str)>) -> MaterialAnalysis {
 
 #[test]
 fn apply_materials_opens_dropdown_skips_already_checked_verifies_clicks_and_closes() {
-    let mut bridge = FakeMaterialBridge::new(vec![
+    let mut bridge = QueueBridge::new(vec![
         mat_snap(false, false, false), // initial closed
         mat_snap(true, false, true),   // opened: Baumwolle already checked, Elastan unchecked
         mat_snap(true, false, true),   // post-Jev re-inspect: still open
@@ -541,7 +484,7 @@ fn apply_materials_opens_dropdown_skips_already_checked_verifies_clicks_and_clos
 
 #[test]
 fn apply_materials_reopens_dropdown_if_radix_closed_during_jev_call() {
-    let mut bridge = FakeMaterialBridge::new(vec![
+    let mut bridge = QueueBridge::new(vec![
         mat_snap(false, false, true),  // initial open
         mat_snap(false, false, false), // Radix closed menu while Jev ran
         mat_snap(false, false, true),  // re-opened before clicking
@@ -563,7 +506,7 @@ fn apply_materials_reopens_dropdown_if_radix_closed_during_jev_call() {
 
 #[test]
 fn apply_materials_fails_when_checkbox_remains_unchecked_after_click() {
-    let mut bridge = FakeMaterialBridge::new(vec![
+    let mut bridge = QueueBridge::new(vec![
         mat_snap(false, false, true), // already open
         mat_snap(false, false, true), // post-Jev re-inspect: still open
         mat_snap(false, false, true), // still unchecked after click -> must fail!

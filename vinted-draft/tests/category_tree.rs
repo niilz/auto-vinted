@@ -1,3 +1,6 @@
+mod common;
+
+use common::QueueBridge;
 use image::{Rgb, RgbImage};
 use serde_json::{Value, json};
 use std::{
@@ -14,9 +17,10 @@ use std::{
 use typesafe::{Client, RetryPolicy};
 use vinted_draft::bridge::DomSnapshot;
 use vinted_draft::category_tree::{
-    CategoryBridge, CategoryChooser, CategoryOption, CategoryTreeConfig, ChoicePick,
-    JevCategoryChooser, extract_category_options, select_category_tree,
+    CategoryChooser, CategoryOption, CategoryTreeConfig, ChoicePick, JevCategoryChooser,
+    extract_category_options, select_category_tree,
 };
+use vinted_draft::workflow::WorkflowBridge;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -31,36 +35,6 @@ fn snap(buttons: Value, fields: Value, open_options: Value, overlays: Value) -> 
         "overlays": overlays,
     }))
     .unwrap()
-}
-
-struct FakeBridge {
-    states: VecDeque<DomSnapshot>,
-    clicks: Vec<String>,
-}
-
-impl FakeBridge {
-    fn new(states: Vec<DomSnapshot>) -> Self {
-        Self {
-            states: states.into(),
-            clicks: Vec::new(),
-        }
-    }
-}
-
-impl CategoryBridge for FakeBridge {
-    fn inspect(&mut self, _note: &str) -> Result<DomSnapshot, Error> {
-        self.states
-            .pop_front()
-            .ok_or_else(|| "Keine weiteren FakeBridge-Snapshots".into())
-    }
-
-    fn click_id(&mut self, target_id: &str) -> Result<DomSnapshot, Error> {
-        self.clicks.push(target_id.to_owned());
-        self.states
-            .front()
-            .cloned()
-            .ok_or_else(|| "Kein Snapshot nach Klick".into())
-    }
 }
 
 struct FakeChooser {
@@ -158,7 +132,7 @@ fn selects_fixed_herren_without_jev_then_traverses_dynamic_levels_to_confirmed_l
         json!([]),
     );
 
-    let mut bridge = FakeBridge::new(vec![
+    let mut bridge = QueueBridge::new(vec![
         closed_initial,
         level_0_root,
         level_1_herren,
@@ -229,7 +203,7 @@ fn aborts_cleanly_on_uncertain_jev_choice_or_vinted_error_without_clicking() {
         json!([{"text": "Kleidung"}, {"text": "Schuhe"}]),
         json!([{"text": "Kleidung Schuhe"}]),
     );
-    let mut bridge = FakeBridge::new(vec![level_0, level_1]);
+    let mut bridge = QueueBridge::new(vec![level_0, level_1]);
     let mut chooser = FakeChooser {
         picks: VecDeque::from([None]),
         calls: Vec::new(),
@@ -248,7 +222,7 @@ fn aborts_cleanly_on_uncertain_jev_choice_or_vinted_error_without_clicking() {
         json!([{"text": "Sorry, etwas ist schiefgelaufen"}]),
         json!([]),
     );
-    let mut err_bridge = FakeBridge::new(vec![err_dom]);
+    let mut err_bridge = QueueBridge::new(vec![err_dom]);
     let mut unused_chooser = FakeChooser {
         picks: VecDeque::new(),
         calls: Vec::new(),
@@ -353,7 +327,7 @@ fn reopens_closed_category_popover_and_replays_path_after_focus_loss() {
         fail_once_target: Option<String>,
     }
 
-    impl CategoryBridge for FocusLossBridge {
+    impl WorkflowBridge for FocusLossBridge {
         fn inspect(&mut self, _note: &str) -> Result<DomSnapshot, Error> {
             self.states
                 .pop_front()

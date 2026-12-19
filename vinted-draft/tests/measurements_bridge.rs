@@ -1,60 +1,14 @@
+mod common;
+
+use common::QueueBridge;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, VecDeque};
-use vinted_draft::attributes::AttributeBridge;
+use std::collections::BTreeMap;
 use vinted_draft::bridge::DomSnapshot;
 use vinted_draft::measure::bridge::{
     apply_measurements_to_bridge, extract_measurement_fields, extract_measurement_guide,
     values_from_measure_report,
 };
 use vinted_draft::measure::{Measurement, MeasurementReport};
-
-type Error = Box<dyn std::error::Error + Send + Sync>;
-
-struct FakeBridge {
-    states: VecDeque<DomSnapshot>,
-    actions: Vec<String>,
-}
-
-impl FakeBridge {
-    fn new(states: Vec<DomSnapshot>) -> Self {
-        Self {
-            states: states.into(),
-            actions: Vec::new(),
-        }
-    }
-}
-
-impl AttributeBridge for FakeBridge {
-    fn inspect(&mut self, _note: &str) -> Result<DomSnapshot, Error> {
-        self.states
-            .pop_front()
-            .ok_or_else(|| "Keine weiteren FakeBridge-Snapshots".into())
-    }
-
-    fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error> {
-        self.actions.push(format!("click:{target}"));
-        self.states
-            .front()
-            .cloned()
-            .ok_or_else(|| "Kein Snapshot nach Klick".into())
-    }
-
-    fn set_text(&mut self, target: &str, value: &str) -> Result<DomSnapshot, Error> {
-        self.actions.push(format!("text:{target}={value}"));
-        self.states
-            .front()
-            .cloned()
-            .ok_or_else(|| "Kein Snapshot nach Texteingabe".into())
-    }
-
-    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error> {
-        self.actions.push(format!("key:{key}"));
-        self.states
-            .front()
-            .cloned()
-            .ok_or_else(|| "Kein Snapshot nach Taste".into())
-    }
-}
 
 fn meas_dom(width_val: Option<&str>, length_val: Option<&str>) -> DomSnapshot {
     let mut fields = vec![json!({
@@ -109,7 +63,7 @@ fn extracts_dynamic_measurement_inputs_with_placeholder_display_names() {
 
 #[test]
 fn fills_matching_measurements_verifies_values_and_reports_missing_without_guessing() {
-    let mut bridge = FakeBridge::new(vec![
+    let mut bridge = QueueBridge::new(vec![
         meas_dom(None, None),       // initial
         meas_dom(None, Some("69")), // after setting length=69
     ]);
@@ -153,7 +107,7 @@ fn fills_matching_measurements_verifies_values_and_reports_missing_without_guess
 
 #[test]
 fn rejected_measurement_does_not_cancel_other_fields() {
-    let mut bridge = FakeBridge::new(vec![
+    let mut bridge = QueueBridge::new(vec![
         meas_dom(None, None),
         meas_dom(None, None), // width rejected
         meas_dom(None, Some("69")),
@@ -170,7 +124,7 @@ fn rejected_measurement_does_not_cancel_other_fields() {
 #[test]
 fn never_overwrite_existing_measurements_or_enter_saturated_integers() {
     for invalid in [0.1, f64::MAX, f64::INFINITY, f64::NAN] {
-        let mut bridge = FakeBridge::new(vec![meas_dom(Some("34"), None)]);
+        let mut bridge = QueueBridge::new(vec![meas_dom(Some("34"), None)]);
         let values = BTreeMap::from([("Schulterweite".into(), 46.0), ("Länge".into(), invalid)]);
         let report = apply_measurements_to_bridge(&mut bridge, &values).unwrap();
         assert_eq!(report.missing.len(), 2);

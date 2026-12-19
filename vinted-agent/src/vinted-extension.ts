@@ -355,6 +355,7 @@ export function createVintedExtension(
     parameters: obj({ id: str() }),
     replay: "safe",
     execute: async ({ id }) => {
+      options.onProgress?.(`  Bild/Gitter gelesen: ${id}`);
       const image = await photos.read(id, binaryPath);
       return {
         output: [
@@ -414,6 +415,9 @@ export function createVintedExtension(
     parameters: obj({ target: str(), value: opt(str()) }),
     execute: async ({ target, value }, api) => {
       requireCurrentDraft();
+      options.onProgress?.(
+        `  Feld: ${target} (${value !== undefined ? "Wert setzen" : "öffnen/auswählen"})`,
+      );
       const { snapshot } = JSON.parse(
         formatRunOutput(await run(["bridge-exec", "inspect"], vintedDraftDir)),
       );
@@ -708,6 +712,14 @@ export function createVintedExtension(
     }),
     execute: async (args, api) => {
       requireCurrentDraft();
+      const requested = [
+        args.brand && "Marke",
+        args.size && "Größe",
+        args.condition && "Zustand",
+        args.package_size && "Paketgröße",
+      ].filter(Boolean);
+      if (requested.length)
+        options.onProgress?.(`  Attribute: ${requested.join(", ")}`);
       const results: Record<string, unknown> = {};
       if (args.brand || args.size || args.condition) {
         const cliArgs = ["bridge-exec", "auto-attributes"];

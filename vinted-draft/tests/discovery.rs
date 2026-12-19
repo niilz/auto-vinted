@@ -27,3 +27,22 @@ fn discovers_new_controls_and_distinguishes_unknown_from_optional() {
     assert_eq!(open.last().unwrap().target, "waist-height");
     assert!(!open.iter().any(|f| f.target == "vd-1"));
 }
+
+#[test]
+fn ignores_vinted_price_suggestion_radios() {
+    let dom: DomSnapshot = serde_json::from_value(json!({
+        "url": "https://www.vinted.de/items/new",
+        "captured_at": "now",
+        "title": "Vinted",
+        "fields": [
+            {"handle": "vd-10", "input_type": "radio", "label": "4,00 €, Schnäppchen: Der Preis liegt unter dem Durchschnitt.", "checked": false},
+            {"handle": "vd-11", "input_type": "radio", "label": "7,00 €, Optimal: Der Preis liegt im Rahmen ähnlicher Artikel.", "checked": false},
+            {"handle": "vd-12", "input_type": "radio", "label": "10,00 €, Premium: Der Preis liegt über dem Durchschnitt.", "checked": false},
+            {"id": "size-select", "tag": "select", "label": "Größe", "required": true}
+        ]
+    }))
+    .unwrap();
+    let open = discover_fields(&dom);
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].target, "size-select");
+}

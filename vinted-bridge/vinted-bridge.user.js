@@ -248,6 +248,20 @@
         value:
           snapshotValue(el.getAttribute("data-testid") || el.id, rawVal) ||
           undefined,
+        required:
+          el.required || el.getAttribute("aria-required") === "true"
+            ? true
+            : el.getAttribute("aria-required") === "false"
+              ? false
+              : undefined,
+        invalid:
+          el.getAttribute("aria-invalid") === "true" ||
+          el.validity?.valid === false ||
+          undefined,
+        disabled:
+          el.disabled ||
+          el.getAttribute("aria-disabled") === "true" ||
+          undefined,
         readonly: el.hasAttribute("readonly") || undefined,
         checked:
           inputType === "checkbox" || inputType === "radio"
@@ -261,7 +275,7 @@
           .filter(Boolean);
       }
 
-      const key = `${entry.tag}|${entry.input_type}|${entry.id}|${entry.name}|${entry.data_testid}|${entry.label}`;
+      const key = entry.data_testid || entry.id || entry.handle;
       if (!seenFields.has(key)) {
         seenFields.add(key);
         fields.push(entry);

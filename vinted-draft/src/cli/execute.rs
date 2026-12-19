@@ -156,7 +156,12 @@ pub(super) fn run(connection: args::Connection, action: ExecAction) -> Result<()
             action
         }
     };
-    println!("{}", serde_json::to_string_pretty(&outcome)?);
+    let mut response = serde_json::to_value(&outcome)?;
+    if let Some(dom) = &outcome.snapshot {
+        response["open_fields"] =
+            serde_json::to_value(vinted_draft::workflow::discover_fields(dom))?;
+    }
+    println!("{}", serde_json::to_string_pretty(&response)?);
     if outcome.ok {
         Ok(())
     } else {

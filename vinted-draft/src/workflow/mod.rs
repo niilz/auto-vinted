@@ -201,6 +201,8 @@ pub struct DraftWorkflowReport {
     pub state: DraftState,
     #[serde(default)]
     pub steps: BTreeMap<String, StepStatus>,
+    #[serde(default)]
+    pub open_fields: Vec<OpenField>,
     pub session_dir: Option<PathBuf>,
     pub photos_uploaded: usize,
     pub text_fields_filled: Vec<String>,
@@ -230,7 +232,9 @@ pub trait WorkflowBridge {
 }
 
 mod browser;
+mod discovery;
 pub use browser::{BridgeAdapter, LiveWorkflowBridge};
+pub use discovery::{OpenField, discover_fields};
 
 impl Steps {
     /// A rejected local edit must not cancel unrelated fields. Transport and
@@ -805,6 +809,16 @@ where
             warnings.push(format!("{field}: noch nicht bestätigt"));
         }
     }
+    let open_fields = if session.is_some() {
+        let dom = bridge.inspect("workflow-final-fields")?;
+        if !dom.is_draft_page() {
+            return Err(WorkflowError::WrongPage.into());
+        }
+        ensure_no_vinted_error(&dom)?;
+        discover_fields(&dom)
+    } else {
+        Vec::new()
+    };
     let state = if pending_measurements.is_some()
         || measurements.as_ref().is_some_and(|m| !m.missing.is_empty())
     {
@@ -819,6 +833,7 @@ where
         session_dir: session.map(|s| s.dir().to_owned()),
         state,
         steps: steps.states,
+        open_fields,
         photos_uploaded,
         text_fields_filled,
         category,

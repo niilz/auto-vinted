@@ -4,6 +4,7 @@ import {
   childEnvironment,
   defaultRunner,
   formatRunOutput,
+  formatStderrProgress,
 } from "./vinted-extension.js";
 
 test("only the configured provider child receives the Jev credential", () => {
@@ -24,6 +25,30 @@ test("errors do not forward process output into model context", () => {
     () =>
       formatRunOutput({ exitCode: 1, stdout: "sensitive", stderr: "private" }),
     (e) => e instanceof Error && !/private|sensitive/.test(e.message),
+  );
+});
+test("bridge diagnostics identify a failed field without exposing page text", () => {
+  const event = {
+    event: "bridge.completed",
+    command_id: 10,
+    op: "set_text",
+    field: "price",
+    ok: false,
+    detail: "sensitive",
+  };
+  assert.equal(
+    formatStderrProgress(JSON.stringify(event)),
+    "⚠️ #10 Preis: nicht bestätigt",
+  );
+  assert.equal(
+    formatStderrProgress(JSON.stringify({ ...event, field: "sensitive" })),
+    "⚠️ #10 Formularaktion: nicht bestätigt",
+  );
+  assert.equal(
+    formatStderrProgress(
+      JSON.stringify({ ...event, ok: true, field: "description" }),
+    ),
+    "✅ #10 Beschreibung: bestätigt",
   );
 });
 test("runner caps output and terminates stalled children", async () => {

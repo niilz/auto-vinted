@@ -1,12 +1,9 @@
 //! One overview photo in, reusable observations out. No browser actions or measurements.
-use crate::classification::{Decision, Warning, classify};
 use crate::images::prepare_upload_jpeg;
 use crate::usage::SendOnce;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use typesafe::{
-    BoxQuestion, Choice, Image, Noul, Questions, SystemOneResponse, blocking::Client, json,
-};
+use typesafe::{BoxQuestion, Image, Noul, Questions, SystemOneResponse, blocking::Client, json};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 pub const MODEL: &str = "jev-1.14.0";
@@ -21,7 +18,9 @@ pub struct Analysis {
     pub model: String,
     /// All coordinates refer to the full, EXIF-oriented source, not the upload thumbnail.
     pub image_size: [u32; 2],
+    #[serde(default)]
     pub category: Option<String>,
+    #[serde(default)]
     pub subtype: Option<String>,
     pub ruler_box: Option<[u32; 4]>,
     pub garment_box: Option<[u32; 4]>,
@@ -77,69 +76,29 @@ fn localized(
 
 pub fn analyze(client: &Client, photo: &Path) -> Result<Analysis, Error> {
     let (image_size, image) = prepare(photo)?;
-    let mut first = true;
-    let (mut warnings, mut ruler_box, mut garment_box) = (Vec::new(), None, None);
-    let classification = classify(|labels| {
-        let mut questions = Questions::new()
-            .with(
-                "fits",
-                Noul::new(format!(
-                    "Is the item in `photo` one of these types: {}?",
-                    labels.join(", ")
-                )),
-            )
-            .with(
-                "label",
-                Choice::from_labels(
-                    "Which type describes the item in `photo`?",
-                    labels.iter().copied(),
-                ),
-            );
-        if first {
-            let ruler = BoxQuestion::new("Locate the entire folding measuring ruler in `photo`.");
-            let garment = BoxQuestion::new(
-                "Locate the entire clothing or footwear item in `photo`, including sleeves if present.",
-            );
-            questions = questions
-                .with(
-                    "ruler_present",
-                    Noul::new("Is a folding measuring ruler visible in `photo`?"),
-                )
-                .with("ruler", ruler)
-                .with(
-                    "garment_present",
-                    Noul::new("Is a clothing or footwear item visible in `photo`?"),
-                )
-                .with("garment", garment);
-        }
-        let response = client
-            .system_one(json!({"photo":"img-overview-01"}), questions)
-            .model(MODEL)
-            .image("img-overview-01", image.clone())
-            .send_once("overview")?;
-        if first {
-            ruler_box = localized(&response, "ruler", image_size, &mut warnings)?;
-            garment_box = localized(&response, "garment", image_size, &mut warnings)?;
-            first = false;
-        }
-        let label = response.choice("label").ok_or("Kategorie-Antwort fehlt")?;
-        Ok(Decision {
-            label: label.choice.clone(),
-            probability: label
-                .probability(&label.choice)
-                .ok_or("Choice-Wahrscheinlichkeit fehlt")?,
-            fit: response.noul("fits").ok_or("Noul-Antwort fehlt")?.noul,
-        })
-    })?;
-    if let Some(w) = classification.warning {
-        warnings.push(
-            match w {
-                Warning::CategoryUnconfirmed => "category_unconfirmed",
-                Warning::SubtypeUnconfirmed => "subtype_unconfirmed",
-            }
-            .into(),
-        );
-    }
+    let mut warnings = Vec::new();
+    let ruler = BoxQuestion::new("Locate the entire folding measuring ruler in `photo`.");
+    let garment = BoxQuestion::new(
+        "Locate the entire clothing or footwear item in `photo`, including sleeves if present.",
+    );
+    let questions = Questions::new()
+        .with(
+            "ruler_present",
+            Noul::new("Is a folding measuring ruler visible in `photo`?"),
+        )
+        .with("ruler", ruler)
+        .with(
+            "garment_present",
+            Noul::new("Is a clothing or footwear item visible in `photo`?"),
+        )
+        .with("garment", garment);
+    let response = client
+        .system_one(json!({"photo":"img-overview-01"}), questions)
+        .model(MODEL)
+        .image("img-overview-01", image)
+        .send_once("overview")?;
+    let ruler_box = localized(&response, "ruler", image_size, &mut warnings)?;
+    let garment_box = localized(&response, "garment", image_size, &mut warnings)?;
     if let (
         Some([ruler_left, ruler_top, ruler_right, ruler_bottom]),
         Some([garment_left, garment_top, garment_right, garment_bottom]),
@@ -158,8 +117,8 @@ pub fn analyze(client: &Client, photo: &Path) -> Result<Analysis, Error> {
         provider: "jev".into(),
         model: MODEL.into(),
         image_size,
-        category: classification.category.map(str::to_owned),
-        subtype: classification.subtype.map(str::to_owned),
+        category: None,
+        subtype: None,
         ruler_box,
         garment_box,
         warnings,

@@ -3,7 +3,6 @@ pub mod attributes;
 pub mod bridge;
 pub mod category;
 pub mod category_tree;
-pub mod classification;
 pub mod config;
 pub mod images;
 pub mod labels;

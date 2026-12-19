@@ -2,7 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { DraftBinding, photoRefs } from "./resume.js";
+import { DraftBinding, photoRefs, assertProtocol } from "./resume.js";
+test("refuse legacy script before any uploads", () => {
+  assert.throws(
+    () => assertProtocol({ detail: "DOM ausgelesen" }),
+    /Userscript/,
+  );
+  assert.doesNotThrow(() =>
+    assertProtocol({ detail: "DOM ausgelesen (draft-v2)" }),
+  );
+});
 const dom = {
   url: "https://www.vinted.de/items/new",
   buttons: [

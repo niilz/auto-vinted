@@ -418,6 +418,32 @@ pub fn upload_photos_to_bridge(
     Ok(uploaded)
 }
 
+/// Checking a click receipt alone can silently accept Vinted's default size.
+fn confirm_package(
+    bridge: &mut dyn WorkflowBridge,
+    before: &DomSnapshot,
+    target: &str,
+) -> Result<(), Error> {
+    let selected = |dom: &DomSnapshot| {
+        dom.buttons.iter().chain(&dom.fields).any(|item| {
+            item["data_testid"] == target
+                && (item["selected"] == true
+                    || item["checked"] == true
+                    || item["checked"] == "true")
+        })
+    };
+    if selected(before) {
+        return Ok(());
+    }
+    bridge.click_id(target)?;
+    let after = bridge.inspect("workflow-package-size-after")?;
+    ensure_no_vinted_error(&after)?;
+    if !selected(&after) {
+        return Err("Paketgröße nicht bestätigt".into());
+    }
+    Ok(())
+}
+
 /// Select a package size cell (`*-package-size--cell`) matching `wanted` (case-insensitive).
 pub fn select_package_size_on_bridge(
     bridge: &mut dyn WorkflowBridge,
@@ -430,9 +456,7 @@ pub fn select_package_size_on_bridge(
         .into_iter()
         .find(|o| o.label.eq_ignore_ascii_case(wanted))
         .ok_or_else(|| format!("Paketgröße \"{wanted}\" nicht im Formular gefunden"))?;
-    let _ = bridge.click_id(&chosen.target_id)?;
-    let after = bridge.inspect("workflow-package-size-after")?;
-    ensure_no_vinted_error(&after)?;
+    confirm_package(bridge, &before, &chosen.target_id)?;
     Ok(chosen.label)
 }
 
@@ -561,9 +585,7 @@ fn select_package_size_with_chooser(
         pick.probability * 100.0,
         labels.join(", ")
     );
-    let _ = bridge.click_id(&pick.target_id)?;
-    let after = bridge.inspect("workflow-package-size-after")?;
-    ensure_no_vinted_error(&after)?;
+    confirm_package(bridge, &before, &pick.target_id)?;
     Ok(Some(pick.label))
 }
 

@@ -255,6 +255,46 @@ export function createVintedExtension(
       dir,
     };
   }
+  // Later choices can reveal measurements after the initial Rust workflow.
+  // Reuse the original analysis. Neither an inspection nor a resume uploads a photo.
+  let rendering: Promise<void> | undefined;
+  async function prepareLateGrids(dir: string) {
+    const folder = path.join(dir, "measurement");
+    if (!fs.existsSync(folder)) fs.mkdirSync(folder, { mode: 0o700 });
+    if (fs.realpathSync(folder) !== folder)
+      throw new Error("Fremdes Messverzeichnis");
+    const analysis = path.join(dir, "analysis.json");
+    const overview = photos.original("photo-1");
+    if (!fs.lstatSync(analysis).isFile()) throw new Error("Fremde Analyse");
+    const result = await run(
+      ["grid", overview, analysis, "--out-dir", folder],
+      vintedDraftDir,
+    );
+    const grids: { path: string }[] = JSON.parse(formatRunOutput(result));
+    const names = grids.map((grid) => {
+      const file = path.resolve(vintedDraftDir, grid.path);
+      const name = path.basename(file);
+      if (
+        path.dirname(file) !== folder ||
+        !/^grid-(garment|ruler-(left|right|top|bottom))\.png$/.test(name)
+      )
+        throw new Error("Fremdes Messgitter");
+      return name;
+    });
+    if (!names.includes("grid-garment.png"))
+      throw new Error("Messgitter fehlt");
+    photos.resetGrids();
+    restoredGrids.length = 0;
+    for (const name of names)
+      restoredGrids.push(`${photos.grid(path.join(folder, name))}: ${name}`);
+    const checkpoint = path.join(dir, randomUUID());
+    fs.writeFileSync(checkpoint, JSON.stringify("awaiting_measurements"), {
+      mode: 0o600,
+      flag: "wx",
+    });
+    fs.renameSync(checkpoint, path.join(dir, "state.json"));
+    pending = { dir, analysis, overview };
+  }
   function requireCurrentDraft() {
     if (!editable)
       throw new Error("Kein von diesem Agenten vorbereitetes Formular");
@@ -295,7 +335,24 @@ export function createVintedExtension(
       const cliArgs = ["bridge-exec", "inspect"];
       if (args.note) cliArgs.push(args.note);
       const res = await run(cliArgs, vintedDraftDir);
-      api.output(formatRunOutput(res));
+      const observation = JSON.parse(formatRunOutput(res));
+      if (binding?.dir && editable) {
+        binding.check(observation.snapshot);
+        if (
+          !pending &&
+          observation.open_fields?.some((field: { target: string }) =>
+            /^measurement-.+--input$/.test(field.target),
+          )
+        ) {
+          rendering ??= prepareLateGrids(binding.dir).finally(() => {
+            rendering = undefined;
+          });
+          await rendering;
+        }
+        if (pending && restoredGrids.length)
+          observation.pending_grids = restoredGrids;
+      }
+      api.output(JSON.stringify(observation));
       return {};
     },
   });
@@ -364,6 +421,8 @@ export function createVintedExtension(
       )
         throw new Error("Eindeutige Foto-IDs erforderlich");
       const files = args.photos.map((id) => photos.original(id));
+      if (binding && args.photos[0] !== "photo-1")
+        throw new Error("Übersicht photo-1 muss zuerst kommen.");
       for (const photo of files) cliArgs.push("--photo", photo);
       // A child may fail after partially mutating the page. Never retry create automatically.
       if (started)

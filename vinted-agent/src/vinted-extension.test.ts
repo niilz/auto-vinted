@@ -32,6 +32,103 @@ test("agent accepts only registered photo IDs, never paths", () => {
 });
 
 import { PhotoRegistry } from "./photos.js";
+import { DraftBinding } from "./resume.js";
+
+test("resumed draft discovers late measurements without another upload or model-selected path", async (t) => {
+  const home = fs.mkdtempSync(path.resolve("../tmp/late-grid-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, "draft-jeans");
+  fs.mkdirSync(dir);
+  const photo = path.join(home, "jeans.jpg");
+  fs.writeFileSync(photo, "test");
+  fs.writeFileSync(path.join(dir, "analysis.json"), "{}");
+  fs.writeFileSync(path.join(dir, "state.json"), '"awaiting_review"');
+  const snapshot = {
+    url: "https://www.vinted.de/items/new",
+    buttons: [
+      { data_testid: "media-select-grid-delete-button-0", photo_ref: "a" },
+    ],
+    fields: [{ data_testid: "measurement-waist--input", label: "Bundweite" }],
+  };
+  const original = new DraftBinding(home);
+  original.begin(dir, [photo], snapshot, 1, "paired");
+  original.release();
+  const binding = DraftBinding.restore(home, "draft-jeans", [photo], "paired");
+  t.after(() => binding.release());
+  const calls: string[][] = [];
+  const runner: VintedCliRunner = async (args) => {
+    calls.push([...args]);
+    const response =
+      args[0] === "grid"
+        ? [
+            {
+              role: "garment",
+              path: path.join(dir, "measurement", "grid-garment.png"),
+            },
+          ]
+        : { snapshot, open_fields: [{ target: "measurement-waist--input" }] };
+    return { stdout: JSON.stringify(response), exitCode: 0, stderr: "" };
+  };
+  const ext = createVintedExtension({
+    repoRoot: path.resolve(".."),
+    photos: [photo],
+    binding,
+    runner,
+    workDir: home,
+  });
+  const context = BACKGROUND_CONTEXT;
+  const registry = createRegistry();
+  registry.install(ext);
+  const models = createModels();
+  const faux = fauxProvider({
+    provider: "resume",
+    models: [{ id: "one", input: ["text"] }],
+  });
+  models.setProvider(faux.provider);
+  faux.setResponses([
+    fauxAssistantMessage(
+      [
+        fauxToolCall("vinted_create", {
+          photos: ["photo-1"],
+          title: "Jeans",
+          description: "Blau",
+          price: "12",
+        }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    ...Array.from({ length: 2 }, () =>
+      fauxAssistantMessage([fauxToolCall("vinted_inspect", {})], {
+        stopReason: "toolUse",
+      }),
+    ),
+    fauxAssistantMessage([fauxText("Maße offen")]),
+  ]);
+  const harness = await Harness.open(
+    new MemoryStorage(),
+    { models, registry },
+    context,
+  );
+  t.after(() => harness.close(context));
+  const root = await harness.root(context, {
+    agent: { model: { provider: "resume", modelId: "one" }, extensions: [ext] },
+  });
+  const sub = await root.submit(
+    { type: "input", content: "Fortsetzen" },
+    context,
+  );
+  await sub.wait(context);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ["bridge-exec", "grid", "bridge-exec"],
+  );
+  assert.equal(calls[1][1], photo);
+  assert.equal(calls[1].at(-1), path.join(dir, "measurement"));
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8")),
+    "awaiting_measurements",
+  );
+});
 
 test("PiAuthFileCredentialStore reads and aliases openai OAuth from auth.json", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-auth-test-"));

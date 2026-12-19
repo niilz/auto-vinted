@@ -76,9 +76,15 @@ test("Violentmonkey remembers pairing, reports reconnection and forgets the toke
     const menu = new Map();
     const status = {};
     let tick;
+    const shadowRoot = {
+      querySelector: (id) => (id === "#vd-status" ? status : { style: {} }),
+    };
     const panel = {
       style: {},
-      querySelector: (id) => (id === "#vd-status" ? status : { style: {} }),
+      attachShadow: (opts) => {
+        assert.equal(opts.mode, "closed");
+        return shadowRoot;
+      },
     };
     const window = {
       location: new URL("https://www.vinted.de/items/new"),

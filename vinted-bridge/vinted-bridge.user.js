@@ -944,43 +944,39 @@
       window.location.pathname === "/items/new"
     );
   }
+  const PANEL_CSS = `
+    :host { all: initial; position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; }
+    .card { width: 260px; padding: 10px 12px; border-radius: 10px; background: #181a1f;
+      color: #f1f5f9; font: 12px/1.35 system-ui, -apple-system, sans-serif;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); border: 1px solid #334155; }
+    .head { display: flex; justify-content: space-between; align-items: center;
+      font-weight: 600; margin-bottom: 6px; }
+    .title { display: flex; align-items: center; gap: 6px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; }
+    .ver { font-size: 10px; color: #94a3b8; }
+    .status { font-size: 11px; color: #cbd5e1; word-break: break-word; }
+  `;
+
   function mountPanel() {
     if (!onDraftPage() || document.getElementById(PANEL_ID)) return;
     const stored = GM_getValue(TOKEN_KEY, null);
     if (validToken(stored)) sessionToken = stored;
 
-    const panel = document.createElement("div");
-    panel.id = PANEL_ID;
-    Object.assign(panel.style, {
-      position: "fixed",
-      right: "16px",
-      bottom: "16px",
-      zIndex: "2147483647",
-      width: "260px",
-      padding: "10px 12px",
-      borderRadius: "10px",
-      background: "#181a1f",
-      color: "#f1f5f9",
-      fontFamily: "system-ui, -apple-system, sans-serif",
-      fontSize: "12px",
-      boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
-      border: "1px solid #334155",
-    });
+    const host = document.createElement("div");
+    host.id = PANEL_ID;
+    const root = host.attachShadow({ mode: "closed" });
+    root.innerHTML = `<style>${PANEL_CSS}</style>
+      <div class="card">
+        <div class="head">
+          <span class="title"><span id="vd-dot" class="dot"></span><span>vinted-draft Auto-Bridge</span></span>
+          <span class="ver">v${BRIDGE_VERSION} · nur ausfüllen</span>
+        </div>
+        <div id="vd-status" class="status">Verbinde automatisch mit 127.0.0.1:4720…</div>
+      </div>`;
 
-    panel.innerHTML = `
-      <div style="font-weight:600;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;">
-        <span style="display:flex;align-items:center;gap:6px;">
-          <span id="vd-dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#64748b;"></span>
-          <span>vinted-draft Auto-Bridge</span>
-        </span>
-        <span style="font-size:10px;color:#94a3b8;">v${BRIDGE_VERSION} · nur ausfüllen</span>
-      </div>
-      <div id="vd-status" style="color:#cbd5e1;font-size:11px;line-height:1.35;word-break:break-word;">Verbinde automatisch mit 127.0.0.1:4720…</div>
-    `;
-
-    document.body.appendChild(panel);
-    const statusEl = panel.querySelector("#vd-status");
-    const dotEl = panel.querySelector("#vd-dot");
+    document.body.appendChild(host);
+    const statusEl = root.querySelector("#vd-status");
+    const dotEl = root.querySelector("#vd-dot");
 
     GM_registerMenuCommand("Entwurfs-Bridge koppeln", () => {
       const token = window

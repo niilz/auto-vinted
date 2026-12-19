@@ -12,7 +12,6 @@ use std::{
 use vinted_draft::bridge::{
     BridgeClient, BridgeConfig, BridgeServer, BrowserCommand, CommandOutcome,
 };
-use vinted_draft::bridge::{DraftPlan, FieldAction};
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 fn send_http(
@@ -66,23 +65,6 @@ fn send_http(
     (status, resp_body.to_owned())
 }
 
-fn sample_plan() -> DraftPlan {
-    DraftPlan {
-        browser: Some("Firefox".into()),
-        max_scrolls: Some(5),
-        actions: vec![
-            FieldAction::Text {
-                label: "Titel".into(),
-                value: "COS Longsleeve Olivgrün".into(),
-            },
-            FieldAction::Text {
-                label: "Preis".into(),
-                value: "25".into(),
-            },
-        ],
-    }
-}
-
 fn temp_out_dir(prefix: &str) -> tempfile::TempDir {
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tmp");
     fs::create_dir_all(&base).unwrap();
@@ -99,7 +81,6 @@ fn bridge_requires_session_token_and_rejects_foreign_origins() {
         debug_snapshots: true,
         token: TOKEN.parse().unwrap(),
         addr: "127.0.0.1:0".into(),
-        plan: sample_plan(),
         out_dir: dir.path().to_path_buf(),
     })
     .unwrap();
@@ -114,18 +95,18 @@ fn bridge_requires_session_token_and_rejects_foreign_origins() {
     let (status, _) = send_http(
         addr,
         "GET",
-        "/plan",
+        "/commands/next",
         &[("X-Vinted-Bridge", "1"), ("X-Vinted-Token", "incorrect")],
         None,
     );
     assert_eq!(status, 403);
-    let (status, _) = send_http(addr, "GET", "/plan", &[], None);
+    let (status, _) = send_http(addr, "GET", "/commands/next", &[], None);
     assert_eq!(status, 403);
 
     let (status, _) = send_http(
         addr,
         "OPTIONS",
-        "/plan",
+        "/commands/next",
         &[("Origin", "https://evil.example")],
         None,
     );
@@ -134,17 +115,20 @@ fn bridge_requires_session_token_and_rejects_foreign_origins() {
     let (status, _) = send_http(
         addr,
         "GET",
-        "/plan",
+        "/commands/next",
         &[("X-Vinted-Bridge", "1"), ("Origin", "https://evil.example")],
         None,
     );
     assert_eq!(status, 403);
 
-    let (status, body) = send_http(addr, "GET", "/plan", &[("X-Vinted-Bridge", "1")], None);
-    assert_eq!(status, 200);
-    let plan_json: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(plan_json["actions"].as_array().unwrap().len(), 2);
-    assert_eq!(plan_json["actions"][0]["label"], "Titel");
+    let (status, _) = send_http(
+        addr,
+        "GET",
+        "/commands/next",
+        &[("X-Vinted-Bridge", "1")],
+        None,
+    );
+    assert_eq!(status, 204);
 
     let (status, _) = send_http(
         addr,
@@ -215,7 +199,6 @@ fn command_queue_binds_one_tab_and_keeps_snapshots_in_memory() {
         debug_snapshots: false,
         token: TOKEN.parse().unwrap(),
         addr: "127.0.0.1:0".into(),
-        plan: sample_plan(),
         out_dir: dir.path().to_path_buf(),
     })
     .unwrap();
@@ -345,7 +328,6 @@ fn rejects_saving_publishing_and_unobserved_controls() {
     let server = BridgeServer::bind(BridgeConfig {
         debug_snapshots: false,
         addr: "127.0.0.1:0".into(),
-        plan: sample_plan(),
         token: TOKEN.parse().unwrap(),
         out_dir: dir.path().to_path_buf(),
     })
@@ -413,7 +395,6 @@ fn bridge_client_executes_attach_photo_and_waits_for_outcome() {
             debug_snapshots: false,
             token: TOKEN.parse().unwrap(),
             addr: "127.0.0.1:0".into(),
-            plan: sample_plan(),
             out_dir: dir.path().to_path_buf(),
         })
         .unwrap(),
@@ -483,7 +464,6 @@ fn bridge_client_reports_timeout_instead_of_404_when_userscript_does_not_reply()
             debug_snapshots: false,
             token: TOKEN.parse().unwrap(),
             addr: "127.0.0.1:0".into(),
-            plan: sample_plan(),
             out_dir: dir.path().to_path_buf(),
         })
         .unwrap(),

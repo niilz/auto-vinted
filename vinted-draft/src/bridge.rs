@@ -14,10 +14,8 @@
 //!   recent snapshot and still be valid controls when the userscript executes.
 
 mod auth;
-mod plan;
 pub use auth::SessionToken;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-pub use plan::{DraftPlan, FieldAction};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -71,7 +69,6 @@ pub struct BridgeConfig {
     pub token: SessionToken,
     pub debug_snapshots: bool,
     pub addr: String,
-    pub plan: DraftPlan,
     pub out_dir: PathBuf,
 }
 
@@ -160,8 +157,6 @@ fn diagnostic_fields_never_log_free_form_targets() {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum BrowserCommand {
-    /// Execute only text actions from the bridge's configured plan, without UI clicks.
-    FillPlan,
     InspectDom {
         #[serde(default)]
         note: String,
@@ -248,7 +243,6 @@ pub fn validate_command(cmd: &BrowserCommand) -> Result<(), &'static str> {
         }
         BrowserCommand::PressKey { key } if key == "Escape" => Ok(()),
         BrowserCommand::InspectDom { note } if note.len() <= 256 => Ok(()),
-        BrowserCommand::FillPlan => Ok(()),
         BrowserCommand::AttachPhoto {
             filename,
             jpeg_base64,
@@ -339,10 +333,7 @@ impl BridgeServer {
                 return;
             }
         }
-        if matches!(
-            url.as_str(),
-            "/commands/next" | "/commands/result" | "/dom" | "/plan"
-        ) {
+        if matches!(url.as_str(), "/commands/next" | "/commands/result" | "/dom") {
             let tab = req
                 .headers()
                 .iter()
@@ -359,12 +350,7 @@ impl BridgeServer {
             }
         }
         match (req.method(), url.as_str()) {
-            (&Method::Get, "/health") => respond_json(
-                req,
-                200,
-                &json!({"ok": true, "actions": self.config.plan.actions.len()}),
-            ),
-            (&Method::Get, "/plan") => respond_json(req, 200, &self.config.plan),
+            (&Method::Get, "/health") => respond_json(req, 200, &json!({"ok": true})),
             (&Method::Post, "/dom") => self.handle_dom_upload(req),
             (&Method::Post, "/commands") => self.handle_enqueue_command(req),
             (&Method::Get, "/commands/next") => self.handle_pop_command(req),
@@ -525,7 +511,6 @@ impl BridgeClient {
         // Keep payloads (photos, field values) out of operational logs.
         let op = match cmd {
             BrowserCommand::InspectDom { .. } => "inspect_dom",
-            BrowserCommand::FillPlan => "fill_plan",
             BrowserCommand::SetText { .. } => "set_text",
             BrowserCommand::Click { .. } => "click",
             BrowserCommand::PressKey { .. } => "press_key",

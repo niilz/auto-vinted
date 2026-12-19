@@ -847,36 +847,6 @@
   async function executeCommand(cmd) {
     if (!onDraftPage()) throw new Error("Falsche Seite");
     switch (cmd.op) {
-      case "fill_plan": {
-        const plan = await bridgeRequest("GET", "/plan");
-        if (
-          !Array.isArray(plan.actions) ||
-          plan.actions.some(
-            (action) =>
-              !["text", "locate_only"].includes(action.kind) ||
-              typeof action.label !== "string" ||
-              (action.kind === "text" && typeof action.value !== "string"),
-          )
-        )
-          throw new Error("Ungültiger Ausfüll-Plan");
-        // Validate targets before changing any field; never turn locate-only into a click.
-        const fields = plan.actions
-          .filter((action) => action.kind === "text")
-          .map((action) => {
-            const el = findTextInput(action.label, true);
-            if (!el)
-              throw new Error(`Textfeld nicht gefunden: ${action.label}`);
-            return { el, action };
-          });
-        for (const { el, action } of fields) {
-          setReactInputValue(el, action.value);
-          await waitForForm(() => el.value === action.value);
-        }
-        return {
-          detail: `${fields.length} Textfelder ausgefüllt; nicht gespeichert`,
-          snapshot: extractDomSnapshot("fill-plan"),
-        };
-      }
       case "inspect_dom":
         return {
           detail: "DOM ausgelesen (draft-v2)",

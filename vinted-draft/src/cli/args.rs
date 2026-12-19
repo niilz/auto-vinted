@@ -8,7 +8,6 @@ use vinted_draft::values::{MeasurementArg, Price};
     about = "Fotos verarbeiten und das Vinted-Formular zur manuellen Prüfung ausfüllen"
 )]
 pub(super) enum Cli {
-    CheckConfig,
     Analyze {
         photo: PathBuf,
     },
@@ -62,8 +61,6 @@ pub(super) struct MaterialsArgs {
 pub(super) struct BridgeArgs {
     #[arg(long)]
     pub debug_snapshots: bool,
-    #[arg(long = "plan")]
-    pub plan_path: Option<PathBuf>,
     #[arg(long, default_value = default_listener_addr())]
     pub addr: String,
     /// Zielverzeichnis für Debug-Snapshots (Standard: <repo>/tmp/vinted-dom)
@@ -120,7 +117,6 @@ pub(super) enum Action {
     Inspect {
         note: Option<String>,
     },
-    Fill,
     Click {
         target: String,
         #[arg(long)]

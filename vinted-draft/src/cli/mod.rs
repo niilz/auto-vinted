@@ -10,7 +10,6 @@ use vinted_draft::attributes::{
     AttributeBridge, AttributeRequest, BRAND_TRIGGER_TESTID, JevColorChooser, SIZE_TRIGGER_TESTID,
     apply_attributes_to_bridge, extract_brand_options, extract_size_options,
 };
-use vinted_draft::bridge::DraftPlan;
 use vinted_draft::bridge::{
     BridgeClient, BridgeConfig, BridgeServer, BrowserCommand, DomSnapshot, SessionToken,
     default_listener_addr,
@@ -18,7 +17,7 @@ use vinted_draft::bridge::{
 use vinted_draft::category_tree::{
     CategoryTreeConfig, DEFAULT_ROOT_CATEGORY, JevCategoryChooser, select_category_tree,
 };
-use vinted_draft::config::{Config, Env};
+use vinted_draft::config::Env;
 use vinted_draft::images::crop_from_analysis;
 use vinted_draft::labels::{LabelDetectConfig, analyze_brand_and_size};
 use vinted_draft::materials::{
@@ -56,10 +55,6 @@ pub fn run() -> ExitCode {
 }
 fn dispatch(command: Cli) -> Result<(), Error> {
     match command {
-        Cli::CheckConfig => {
-            println!("RULER_LENGTH_CM={}", Config::from_env()?.ruler_length_cm);
-            Ok(())
-        }
         Cli::Analyze { photo } => run_analyze(&photo),
         Cli::Preview { photo } => {
             use std::io::Write;
@@ -133,14 +128,6 @@ pub(super) fn default_tmp_dir(sub: &str) -> PathBuf {
 }
 
 fn run_bridge(parsed: BridgeArgs) -> Result<(), Error> {
-    let plan: DraftPlan = match &parsed.plan_path {
-        Some(path) => serde_json::from_str(&fs::read_to_string(path)?)?,
-        None => DraftPlan {
-            browser: None,
-            max_scrolls: None,
-            actions: Vec::new(),
-        },
-    };
     let server = BridgeServer::bind(BridgeConfig {
         // Only a missing key opts into a fresh token. Never silently replace a
         // malformed credential that Firefox expects to reuse.
@@ -150,7 +137,6 @@ fn run_bridge(parsed: BridgeArgs) -> Result<(), Error> {
         },
         debug_snapshots: parsed.debug_snapshots,
         addr: parsed.addr,
-        plan,
         out_dir: parsed
             .out_dir
             .unwrap_or_else(|| default_tmp_dir("vinted-dom")),

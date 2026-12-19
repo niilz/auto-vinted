@@ -7,14 +7,14 @@ Bereitet aus lokalen Fotos ein Vinted-Formular vor. **Prüfen, als Entwurf speic
 Benötigt werden aktuelles stabiles Rust, Node.js 24 oder neuer, Firefox mit Violentmonkey auf dem Host und eine Internetverbindung für Vinted und die Modelle.
 
 1. `./scripts/setup.sh` aus dem Projektverzeichnis ausführen. Den Jev-Schlüssel in `vinted-draft/.env` nach `.env.example` konfigurieren und Pi einmal per OAuth anmelden. Für eine einmalige Browserkopplung optional [VINTED_BRIDGE_TOKEN konfigurieren](vinted-bridge/README.md). Keine Schlüssel in den Chat kopieren.
-2. In einem Terminal `./scripts/start-bridge.sh` ausführen. **Port 4720 privat weiterleiten**, das aktuelle [Userscript](vinted-bridge/vinted-bridge.user.js) in Firefox installieren und einen leeren Tab [wie hier beschrieben koppeln](vinted-bridge/README.md). Eine alte Userscript-Version funktioniert nicht mehr.
+2. In einem Terminal `./scripts/start-bridge.sh` ausführen. **Port 4720 privat weiterleiten**, das aktuelle [Userscript](vinted-bridge/vinted-bridge.user.js) **ab Version 1.2.0** in Firefox installieren und einen leeren Tab [wie hier beschrieben koppeln](vinted-bridge/README.md). Eine alte Userscript-Version funktioniert nicht mehr.
 3. In einem zweiten Terminal starten, Übersicht mit Zollstock zuerst, dann Detailbilder:
 
    ```sh
    ./scripts/run-agent.sh --photo tmp/shirt.jpg --photo tmp/etikett.jpg --price 18
    ```
 
-4. Im Firefox-Tab alle Angaben und insbesondere Schätzungen prüfen. Korrekturen sind im laufenden Agenten möglich. Für den nächsten Artikel den Agenten beenden, den alten Tab schließen, die Bridge neu starten und ein neues leeres Formular öffnen. Bei unverändertem Schlüssel verbindet sich Violentmonkey automatisch. Kein automatisches Löschen: Arbeitsdateien liegen unter `tmp/drafts/`.
+4. Im Firefox-Tab alle Angaben und insbesondere Schätzungen prüfen. Korrekturen sind im laufenden Agenten möglich. Für denselben Artikel siehe [Wiederaufnahme mit `--resume` und automatische Prüfrunden](vinted-agent/README.md). Für den nächsten Artikel den Agenten beenden, den alten Tab schließen, die Bridge neu starten und ein neues leeres Formular öffnen. Bei unverändertem Schlüssel verbindet sich Violentmonkey automatisch. Kein automatisches Löschen: Arbeitsdateien liegen unter `tmp/drafts/`.
 
 ## Komponenten
 

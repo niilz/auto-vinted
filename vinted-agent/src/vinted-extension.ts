@@ -30,6 +30,7 @@ export interface VintedExtensionOptions {
   /** Repository root containing `vinted-draft/` and `.agents/skills/`. */
   repoRoot: string;
   photos?: readonly string[];
+  price?: string;
   review?: Review;
   /** Trusted parent of Rust-created draft directories (defaults to `<repoRoot>/tmp/drafts`). */
   workDir?: string;
@@ -258,9 +259,23 @@ export function createVintedExtension(
       const { snapshot } = JSON.parse(
         formatRunOutput(await run(["bridge-exec", "inspect"], vintedDraftDir)),
       );
+      const field = snapshot.fields.find(
+        (f: { handle?: string; id?: string; data_testid?: string }) =>
+          [f.id, f.data_testid, f.handle].includes(target),
+      );
+      const fixed =
+        options.price &&
+        [target, field?.data_testid, field?.id].includes("price-input--input");
       api.output(
         formatRunOutput(
-          await run(formCommand(snapshot, target, value), vintedDraftDir),
+          await run(
+            formCommand(
+              snapshot,
+              fixed ? "price-input--input" : target,
+              fixed ? options.price : value,
+            ),
+            vintedDraftDir,
+          ),
         ),
       );
       return {};
@@ -307,7 +322,8 @@ export function createVintedExtension(
       cliArgs.push("--root", args.root_category ?? "Herren");
       cliArgs.push("--title", args.title);
       cliArgs.push("--description", args.description);
-      cliArgs.push("--price", args.price);
+      const price = options.price ?? args.price;
+      cliArgs.push("--price", price);
       if (args.brand) cliArgs.push("--brand", args.brand);
       if (args.size) cliArgs.push("--size", args.size);
       if (args.condition) cliArgs.push("--condition", args.condition);
@@ -346,7 +362,7 @@ export function createVintedExtension(
         pending = { overview: files[0], analysis, dir };
       }
       editable = true;
-      review.record(args, report);
+      review.record({ ...args, price }, report);
       api.output(
         JSON.stringify({
           ...report,

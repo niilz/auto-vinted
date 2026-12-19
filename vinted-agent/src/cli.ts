@@ -80,6 +80,7 @@ async function main(): Promise<void> {
   const review = new Review(opts.price);
   const vintedExt = createVintedExtension({
     review,
+    price: opts.price,
     photos: opts.photos,
     repoRoot,
     onProgress: (msg) => logStep(`  ${msg}`),

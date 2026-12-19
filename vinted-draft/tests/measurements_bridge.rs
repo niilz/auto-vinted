@@ -152,16 +152,30 @@ fn fills_matching_measurements_verifies_values_and_reports_missing_without_guess
 }
 
 #[test]
-fn fails_if_entered_measurement_value_is_not_confirmed_in_dom() {
+fn rejected_measurement_does_not_cancel_other_fields() {
     let mut bridge = FakeBridge::new(vec![
         meas_dom(None, None),
-        meas_dom(None, None), // value did not stick -> must return error!
+        meas_dom(None, None), // width rejected
+        meas_dom(None, Some("69")),
     ]);
     let mut values = BTreeMap::new();
     values.insert("Schulterweite".into(), 46.0);
 
-    let err = apply_measurements_to_bridge(&mut bridge, &values).unwrap_err();
-    assert!(err.to_string().contains("Schulterweite"));
+    values.insert("Länge".into(), 69.0);
+    let report = apply_measurements_to_bridge(&mut bridge, &values).unwrap();
+    assert_eq!(report.missing[0].display_name, "Schulterweite");
+    assert_eq!(report.filled[0].entered_value, "69");
+}
+
+#[test]
+fn never_overwrite_existing_measurements_or_enter_saturated_integers() {
+    for invalid in [0.1, f64::MAX, f64::INFINITY, f64::NAN] {
+        let mut bridge = FakeBridge::new(vec![meas_dom(Some("34"), None)]);
+        let values = BTreeMap::from([("Schulterweite".into(), 46.0), ("Länge".into(), invalid)]);
+        let report = apply_measurements_to_bridge(&mut bridge, &values).unwrap();
+        assert_eq!(report.missing.len(), 2);
+        assert!(bridge.actions.is_empty());
+    }
 }
 
 #[test]

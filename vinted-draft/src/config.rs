@@ -5,9 +5,6 @@ use std::{
     path::Path,
 };
 
-const DEFAULT_RULER_LENGTH_CM: f64 = 50.0;
-const INVALID_SCALE: &str = "RULER_LENGTH_CM muss eine endliche, positive Zahl sein";
-
 /// Process environment with fallback to a local `.env` file in the working
 /// directory. Explicit process environment variables always take precedence.
 pub struct Env {
@@ -76,30 +73,5 @@ fn strip_matching_quotes(s: &str) -> &str {
         &s[1..s.len() - 1]
     } else {
         s
-    }
-}
-
-pub struct Config {
-    pub ruler_length_cm: f64,
-}
-
-impl Config {
-    pub fn from_env() -> Result<Self, &'static str> {
-        Self::from_env_source(&Env::load_local())
-    }
-
-    pub fn from_env_source(env_source: &Env) -> Result<Self, &'static str> {
-        let ruler_length_cm = match env_source
-            .get("RULER_LENGTH_CM")
-            .map_err(|_| INVALID_SCALE)?
-        {
-            Some(value) => value
-                .parse::<f64>()
-                .ok()
-                .filter(|n| n.is_finite() && *n > 0.0)
-                .ok_or(INVALID_SCALE)?,
-            None => DEFAULT_RULER_LENGTH_CM,
-        };
-        Ok(Self { ruler_length_cm })
     }
 }

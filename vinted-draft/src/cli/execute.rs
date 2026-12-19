@@ -119,7 +119,6 @@ pub(super) fn run(connection: args::Connection, action: ExecAction) -> Result<()
             },
             timeout,
         )?,
-        ExecAction::Fill => client.exec(&BrowserCommand::FillPlan, timeout)?,
         ExecAction::Click { target, exact } => {
             client.exec(&BrowserCommand::Click { target, exact }, timeout)?
         }

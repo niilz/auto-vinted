@@ -1,3 +1,6 @@
+# Ablaufdiagramm
+
+```mermaid
 sequenceDiagram
     actor User as Benutzer
     participant Agent as vinted-agent
@@ -44,3 +47,4 @@ sequenceDiagram
     end
     Agent-->>User: Bericht mit Warnungen und Schätzungen
     User->>Firefox: Selbst prüfen und ggf. als Entwurf speichern
+```

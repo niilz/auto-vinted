@@ -314,21 +314,6 @@ pub fn extract_brand_options(dom: &DomSnapshot) -> Vec<DomOption> {
     })
 }
 
-fn ensure_no_vinted_error(dom: &DomSnapshot) -> Result<(), &'static str> {
-    let has_reload = dom.buttons.iter().any(|b| b["label"] == "Seite neu laden");
-    let has_banner = dom.open_options.iter().any(|o| {
-        o["text"]
-            .as_str()
-            .is_some_and(|s| s.contains("Sorry, etwas ist schiefgelaufen"))
-    });
-    if has_reload || has_banner {
-        return Err(
-            "Vinted zeigt einen Fehler. Keine Attributauswahl, kein automatisches Neuladen.",
-        );
-    }
-    Ok(())
-}
-
 fn trigger_shows(dom: &DomSnapshot, trigger_testid: &str, expected: &str) -> bool {
     dom.buttons.iter().any(|b| {
         b["data_testid"] == trigger_testid
@@ -364,11 +349,11 @@ pub(crate) fn apply_brand(
 
     let _ = bridge.click_id(BRAND_TRIGGER_TESTID)?;
     let opened = bridge.inspect("attr-brand-open")?;
-    ensure_no_vinted_error(&opened)?;
+    opened.ensure_no_vinted_error()?;
 
     let _ = bridge.set_text(BRAND_SEARCH_TESTID, brand)?;
     let mut filtered = bridge.inspect("attr-brand-filtered")?;
-    ensure_no_vinted_error(&filtered)?;
+    filtered.ensure_no_vinted_error()?;
     let mut options = extract_brand_options(&filtered);
     // Vinted's brand search debounces/fetches asynchronously; wait briefly if empty.
     for attempt in 0..6 {
@@ -379,7 +364,7 @@ pub(crate) fn apply_brand(
         let Ok(polled) = bridge.inspect(&format!("attr-brand-wait-{attempt}")) else {
             break;
         };
-        ensure_no_vinted_error(&polled)?;
+        polled.ensure_no_vinted_error()?;
         options = extract_brand_options(&polled);
         filtered = polled;
     }
@@ -388,7 +373,7 @@ pub(crate) fn apply_brand(
     let chosen = find_unique_ci(&options, brand)?.clone();
     let _ = bridge.click_id(&chosen.target_id)?;
     let after = bridge.inspect("attr-brand-selected")?;
-    ensure_no_vinted_error(&after)?;
+    after.ensure_no_vinted_error()?;
     if !trigger_shows(&after, BRAND_TRIGGER_TESTID, &chosen.label) {
         return Err(format!(
             "Marke \"{}\" wurde nach Klick nicht am Feld bestätigt",
@@ -402,7 +387,7 @@ pub(crate) fn apply_brand(
 pub(crate) fn apply_size(bridge: &mut dyn AttributeBridge, size: &str) -> Result<String, Error> {
     let _ = bridge.click_id(SIZE_TRIGGER_TESTID)?;
     let opened = bridge.inspect("attr-size-open")?;
-    ensure_no_vinted_error(&opened)?;
+    opened.ensure_no_vinted_error()?;
 
     let options = extract_size_options(&opened);
     let chosen = find_unique_ci(&options, size)?.clone();
@@ -410,7 +395,7 @@ pub(crate) fn apply_size(bridge: &mut dyn AttributeBridge, size: &str) -> Result
         let _ = bridge.click_id(&chosen.target_id)?;
     }
     let after = bridge.inspect("attr-size-selected")?;
-    ensure_no_vinted_error(&after)?;
+    after.ensure_no_vinted_error()?;
     let confirmed = trigger_shows(&after, SIZE_TRIGGER_TESTID, &chosen.label)
         || extract_size_options(&after)
             .into_iter()
@@ -435,13 +420,13 @@ pub(crate) fn apply_condition(
 ) -> Result<String, Error> {
     let _ = bridge.click_id(CONDITION_TRIGGER_TESTID)?;
     let opened = bridge.inspect("attr-condition-open")?;
-    ensure_no_vinted_error(&opened)?;
+    opened.ensure_no_vinted_error()?;
 
     let options = extract_condition_options(&opened);
     let chosen = find_unique_ci(&options, condition)?.clone();
     let _ = bridge.click_id(&chosen.target_id)?;
     let after = bridge.inspect("attr-condition-selected")?;
-    ensure_no_vinted_error(&after)?;
+    after.ensure_no_vinted_error()?;
     if !trigger_shows(&after, CONDITION_TRIGGER_TESTID, &chosen.label) {
         return Err(format!(
             "Zustand \"{}\" wurde nach Klick nicht am Feld bestätigt",
@@ -459,7 +444,7 @@ pub(crate) fn apply_colors(
 ) -> Result<Vec<String>, Error> {
     let _ = bridge.click_id(COLOR_TRIGGER_TESTID)?;
     let mut current = bridge.inspect("attr-color-open")?;
-    ensure_no_vinted_error(&current)?;
+    current.ensure_no_vinted_error()?;
 
     let options = extract_color_options(&current);
     if options.is_empty() {
@@ -484,11 +469,11 @@ pub(crate) fn apply_colors(
         );
         // Radix popovers can auto-close on focus loss while Jev runs; re-open if needed.
         current = bridge.inspect("attr-color-before-clicks")?;
-        ensure_no_vinted_error(&current)?;
+        current.ensure_no_vinted_error()?;
         if extract_color_options(&current).is_empty() {
             let _ = bridge.click_id(COLOR_TRIGGER_TESTID)?;
             current = bridge.inspect("attr-color-reopened")?;
-            ensure_no_vinted_error(&current)?;
+            current.ensure_no_vinted_error()?;
         }
     }
 
@@ -501,7 +486,7 @@ pub(crate) fn apply_colors(
         if !opt.checked {
             let _ = bridge.click_id(&pick.target_id)?;
             let after = bridge.inspect(&format!("attr-color-after-{}", pick.target_id))?;
-            ensure_no_vinted_error(&after)?;
+            after.ensure_no_vinted_error()?;
             let verified = extract_color_options(&after)
                 .into_iter()
                 .any(|o| o.target_id == pick.target_id && o.checked);
@@ -520,7 +505,7 @@ pub(crate) fn apply_colors(
     if !current.overlays.is_empty() {
         let _ = bridge.press_key("Escape")?;
         let after_close = bridge.inspect("attr-color-closed")?;
-        ensure_no_vinted_error(&after_close)?;
+        after_close.ensure_no_vinted_error()?;
     }
     Ok(applied)
 }
@@ -532,7 +517,7 @@ pub(crate) fn apply_condition_with_chooser(
 ) -> Result<Option<String>, Error> {
     let _ = bridge.click_id(CONDITION_TRIGGER_TESTID)?;
     let mut current = bridge.inspect("attr-condition-open")?;
-    ensure_no_vinted_error(&current)?;
+    current.ensure_no_vinted_error()?;
 
     let options = extract_condition_options(&current);
     if options.is_empty() {
@@ -561,16 +546,16 @@ pub(crate) fn apply_condition_with_chooser(
 
     // Radix popovers can auto-close on focus loss while Jev runs; re-open if needed.
     current = bridge.inspect("attr-condition-before-click")?;
-    ensure_no_vinted_error(&current)?;
+    current.ensure_no_vinted_error()?;
     if extract_condition_options(&current).is_empty() {
         let _ = bridge.click_id(CONDITION_TRIGGER_TESTID)?;
         current = bridge.inspect("attr-condition-reopened")?;
-        ensure_no_vinted_error(&current)?;
+        current.ensure_no_vinted_error()?;
     }
 
     let _ = bridge.click_id(&pick.target_id)?;
     let after = bridge.inspect("attr-condition-selected")?;
-    ensure_no_vinted_error(&after)?;
+    after.ensure_no_vinted_error()?;
     if !trigger_shows(&after, CONDITION_TRIGGER_TESTID, &pick.label) {
         return Err(format!(
             "Zustand \"{}\" wurde nach Klick nicht am Feld bestätigt",
@@ -590,7 +575,7 @@ pub fn apply_attributes_to_bridge(
     request: &AttributeRequest,
 ) -> Result<AttributeApplyReport, Error> {
     let initial = bridge.inspect("auto-attributes-start")?;
-    ensure_no_vinted_error(&initial)?;
+    initial.ensure_no_vinted_error()?;
 
     let mut skipped = Vec::new();
     let mut warnings = Vec::new();

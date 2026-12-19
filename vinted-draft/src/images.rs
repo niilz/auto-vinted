@@ -195,3 +195,60 @@ pub fn crop_from_analysis(
     File::create_new(output)?.write_all(&jpeg)?;
     Ok([cx, cy, cw, ch])
 }
+
+const LABEL_CROP_PADDING_RATIO: f64 = 0.12;
+
+/// Crop a detected label from the upright full-resolution photo with slight
+/// padding, ensuring the crop stays within Jev's `[280, 1568]` upload bounds.
+pub fn crop_label_jpeg(
+    photo_path: &Path,
+    box_px: [u32; 4],
+) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
+    let image = load_oriented(photo_path)?;
+    let (w, h) = (image.width(), image.height());
+    let [x0, y0, x1, y1] = box_px;
+    if x0 >= x1 || y0 >= y1 || x1 > w || y1 > h {
+        return Err("Erkannte Etikett-Box liegt außerhalb der Bildgröße oder ist leer".into());
+    }
+
+    let pad_x = ((f64::from(x1 - x0) * LABEL_CROP_PADDING_RATIO).round() as u32).max(8);
+    let pad_y = ((f64::from(y1 - y0) * LABEL_CROP_PADDING_RATIO).round() as u32).max(8);
+    let (cl, cr) = expand_span(x0.saturating_sub(pad_x), (x1 + pad_x).min(w), w);
+    let (ct, cb) = expand_span(y0.saturating_sub(pad_y), (y1 + pad_y).min(h), h);
+    encode_crop_jpeg(&image.crop_imm(cl, ct, cr - cl, cb - ct))
+}
+
+fn expand_span(start: u32, end: u32, max_len: u32) -> (u32, u32) {
+    let cur = end.saturating_sub(start);
+    let target = MIN_UPLOAD_EDGE_PX.min(max_len);
+    if cur >= target {
+        return (start, end);
+    }
+    let deficit = target - cur;
+    let mut new_start = start.saturating_sub(deficit / 2);
+    let new_end = (new_start + target).min(max_len);
+    if new_end - new_start < target {
+        new_start = new_end.saturating_sub(target);
+    }
+    (new_start, new_end)
+}
+
+fn encode_crop_jpeg(image: &DynamicImage) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
+    let resized;
+    let upload = if image.width() > MAX_UPLOAD_EDGE_PX || image.height() > MAX_UPLOAD_EDGE_PX {
+        resized = image.resize(
+            MAX_UPLOAD_EDGE_PX,
+            MAX_UPLOAD_EDGE_PX,
+            FilterType::CatmullRom,
+        );
+        &resized
+    } else {
+        image
+    };
+    let mut jpeg = Vec::new();
+    upload.write_with_encoder(JpegEncoder::new_with_quality(
+        &mut jpeg,
+        LISTING_CROP_JPEG_QUALITY,
+    ))?;
+    Ok(jpeg)
+}

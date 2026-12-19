@@ -9,9 +9,8 @@
 //! that candidate set.
 
 use crate::analysis::MODEL;
-use crate::images::{load_oriented, prepare_upload_jpeg};
+use crate::images::{crop_label_jpeg, prepare_upload_jpeg};
 use crate::usage::SendOnce;
-use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -24,10 +23,6 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 const SCHEMA_VERSION: u8 = 1;
 const CONFIRMED_THRESHOLD: f64 = 0.7;
-const CROP_PADDING_RATIO: f64 = 0.12;
-const MIN_CROP_EDGE_PX: u32 = 280;
-const MAX_CROP_EDGE_PX: u32 = 1568;
-const CROP_JPEG_QUALITY: u8 = 90;
 
 #[derive(Debug, Clone, Default)]
 pub struct LabelDetectConfig {
@@ -454,7 +449,7 @@ fn resolve_tag(
     kind: TagKind,
     warnings: &mut Vec<String>,
 ) -> Result<(Option<LabelMatch>, Option<String>), Error> {
-    let cropped = crop_box_jpeg(&cand.photo_path, cand.box_px)?;
+    let cropped = crop_label_jpeg(&cand.photo_path, cand.box_px)?;
     let saved_path = if let Some(out) = crop_out {
         File::create_new(out)?.write_all(&cropped)?;
         Some(out.display().to_string())
@@ -535,46 +530,4 @@ fn resolve_tag(
         }),
         saved_path,
     ))
-}
-
-fn crop_box_jpeg(photo_path: &Path, box_px: [u32; 4]) -> Result<Vec<u8>, Error> {
-    let image = load_oriented(photo_path)?;
-    let (w, h) = (image.width(), image.height());
-    let [x0, y0, x1, y1] = box_px;
-    if x0 >= x1 || y0 >= y1 || x1 > w || y1 > h {
-        return Err("Etikett-Box liegt außerhalb der Bildgröße oder ist leer".into());
-    }
-    let pad_x = ((f64::from(x1 - x0) * CROP_PADDING_RATIO).round() as u32).max(8);
-    let pad_y = ((f64::from(y1 - y0) * CROP_PADDING_RATIO).round() as u32).max(8);
-    let (cl, cr) = expand_span(x0.saturating_sub(pad_x), (x1 + pad_x).min(w), w);
-    let (ct, cb) = expand_span(y0.saturating_sub(pad_y), (y1 + pad_y).min(h), h);
-    encode_crop(&image.crop_imm(cl, ct, cr - cl, cb - ct))
-}
-
-fn expand_span(start: u32, end: u32, max_len: u32) -> (u32, u32) {
-    let cur = end.saturating_sub(start);
-    let target = MIN_CROP_EDGE_PX.min(max_len);
-    if cur >= target {
-        return (start, end);
-    }
-    let deficit = target - cur;
-    let mut new_start = start.saturating_sub(deficit / 2);
-    let new_end = (new_start + target).min(max_len);
-    if new_end - new_start < target {
-        new_start = new_end.saturating_sub(target);
-    }
-    (new_start, new_end)
-}
-
-fn encode_crop(image: &DynamicImage) -> Result<Vec<u8>, Error> {
-    let resized;
-    let upload = if image.width() > MAX_CROP_EDGE_PX || image.height() > MAX_CROP_EDGE_PX {
-        resized = image.resize(MAX_CROP_EDGE_PX, MAX_CROP_EDGE_PX, FilterType::CatmullRom);
-        &resized
-    } else {
-        image
-    };
-    let mut jpeg = Vec::new();
-    upload.write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, CROP_JPEG_QUALITY))?;
-    Ok(jpeg)
 }

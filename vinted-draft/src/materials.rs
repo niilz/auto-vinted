@@ -4,9 +4,8 @@
 
 use crate::analysis::MODEL;
 use crate::bridge::DomSnapshot;
-use crate::images::{load_oriented, prepare_upload_jpeg};
+use crate::images::{crop_label_jpeg, prepare_upload_jpeg};
 use crate::usage::SendOnce;
-use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -23,10 +22,6 @@ const SCHEMA_VERSION: u8 = 1;
 const CONFIRMED_THRESHOLD: f64 = 0.7;
 const ABSENT_THRESHOLD: f64 = 0.3;
 const MAX_MATERIALS_PER_REQUEST: usize = 20;
-const LABEL_CROP_PADDING_RATIO: f64 = 0.12;
-const MIN_CROP_EDGE_PX: u32 = 280;
-const MAX_CROP_EDGE_PX: u32 = 1568;
-const CROP_JPEG_QUALITY: u8 = 90;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MaterialOption {
@@ -324,56 +319,6 @@ fn scan_photos_for_label(
     }))
 }
 
-/// Crop the detected label from the upright full-resolution photo with slight
-/// padding, ensuring the crop stays within Jev's `[280, 1568]` upload bounds.
-fn crop_label_jpeg(photo_path: &Path, box_px: [u32; 4]) -> Result<Vec<u8>, Error> {
-    let image = load_oriented(photo_path)?;
-    let (w, h) = (image.width(), image.height());
-    let [x0, y0, x1, y1] = box_px;
-    if x0 >= x1 || y0 >= y1 || x1 > w || y1 > h {
-        return Err("Erkannte Etikett-Box liegt außerhalb der Bildgröße oder ist leer".into());
-    }
-
-    let bw = x1 - x0;
-    let bh = y1 - y0;
-    let pad_x = ((f64::from(bw) * LABEL_CROP_PADDING_RATIO).round() as u32).max(8);
-    let pad_y = ((f64::from(bh) * LABEL_CROP_PADDING_RATIO).round() as u32).max(8);
-
-    let (cl, cr) = expand_span(x0.saturating_sub(pad_x), (x1 + pad_x).min(w), w);
-    let (ct, cb) = expand_span(y0.saturating_sub(pad_y), (y1 + pad_y).min(h), h);
-    let cropped = image.crop_imm(cl, ct, cr - cl, cb - ct);
-    encode_upload_jpeg(&cropped)
-}
-
-fn expand_span(start: u32, end: u32, max_len: u32) -> (u32, u32) {
-    let cur = end.saturating_sub(start);
-    let target = MIN_CROP_EDGE_PX.min(max_len);
-    if cur >= target {
-        return (start, end);
-    }
-    let deficit = target - cur;
-    let left_add = deficit / 2;
-    let mut new_start = start.saturating_sub(left_add);
-    let new_end = (new_start + target).min(max_len);
-    if new_end - new_start < target {
-        new_start = new_end.saturating_sub(target);
-    }
-    (new_start, new_end)
-}
-
-fn encode_upload_jpeg(image: &DynamicImage) -> Result<Vec<u8>, Error> {
-    let resized;
-    let upload = if image.width() > MAX_CROP_EDGE_PX || image.height() > MAX_CROP_EDGE_PX {
-        resized = image.resize(MAX_CROP_EDGE_PX, MAX_CROP_EDGE_PX, FilterType::CatmullRom);
-        &resized
-    } else {
-        image
-    };
-    let mut jpeg = Vec::new();
-    upload.write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, CROP_JPEG_QUALITY))?;
-    Ok(jpeg)
-}
-
 type ScoredMaterials = Vec<(MaterialOption, f64)>;
 
 fn eval_material_chunk(
@@ -532,21 +477,6 @@ pub struct MaterialApplyReport {
     pub verified_labels: Vec<String>,
 }
 
-fn ensure_no_vinted_error(dom: &DomSnapshot) -> Result<(), &'static str> {
-    let has_reload = dom.buttons.iter().any(|b| b["label"] == "Seite neu laden");
-    let has_banner = dom.open_options.iter().any(|o| {
-        o["text"]
-            .as_str()
-            .is_some_and(|s| s.contains("Sorry, etwas ist schiefgelaufen"))
-    });
-    if has_reload || has_banner {
-        return Err(
-            "Vinted zeigt einen Fehler. Keine Materialauswahl, kein automatisches Neuladen.",
-        );
-    }
-    Ok(())
-}
-
 /// Open Vinted's material dropdown (if closed), resolve confirmed materials
 /// against the live checkbox options, click each unchecked target, verify
 /// `checked == true` in the live DOM, and close the dropdown cleanly.
@@ -558,12 +488,12 @@ where
     F: FnMut(&[MaterialOption]) -> Result<MaterialAnalysis, Error>,
 {
     let mut current = bridge.inspect("auto-materials-start")?;
-    ensure_no_vinted_error(&current)?;
+    current.ensure_no_vinted_error()?;
 
     if extract_material_options(&current).is_empty() {
         let _ = bridge.click_id(MATERIAL_TRIGGER_TESTID)?;
         current = bridge.inspect("auto-materials-opened")?;
-        ensure_no_vinted_error(&current)?;
+        current.ensure_no_vinted_error()?;
     }
 
     let options = extract_material_options(&current);
@@ -582,11 +512,11 @@ where
     if !analysis.selected.is_empty() {
         // Radix popovers can auto-close on focus loss while Jev runs; re-open if needed.
         current = bridge.inspect("auto-materials-before-clicks")?;
-        ensure_no_vinted_error(&current)?;
+        current.ensure_no_vinted_error()?;
         if extract_material_options(&current).is_empty() {
             let _ = bridge.click_id(MATERIAL_TRIGGER_TESTID)?;
             current = bridge.inspect("auto-materials-reopened")?;
-            ensure_no_vinted_error(&current)?;
+            current.ensure_no_vinted_error()?;
         }
     }
 
@@ -607,7 +537,7 @@ where
 
         let _ = bridge.click_id(&mat.id)?;
         let after = bridge.inspect(&format!("auto-materials-after-{}", mat.id))?;
-        ensure_no_vinted_error(&after)?;
+        after.ensure_no_vinted_error()?;
         let verified = extract_material_options(&after)
             .into_iter()
             .find(|o| o.id == mat.id)
@@ -627,7 +557,7 @@ where
     if !current.overlays.is_empty() {
         let _ = bridge.press_key("Escape")?;
         let after_close = bridge.inspect("auto-materials-closed")?;
-        ensure_no_vinted_error(&after_close)?;
+        after_close.ensure_no_vinted_error()?;
     }
 
     Ok(MaterialApplyReport {

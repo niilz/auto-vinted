@@ -2,35 +2,18 @@
 use crate::bridge::DomSnapshot;
 use std::collections::BTreeSet;
 
-fn reload_button(dom: &DomSnapshot) -> Option<&serde_json::Value> {
-    dom.buttons.iter().find(|b| b["label"] == "Seite neu laden")
-}
-
-fn generic_error(dom: &DomSnapshot) -> bool {
-    dom.open_options.iter().any(|o| {
-        o["text"]
-            .as_str()
-            .is_some_and(|s| s.contains("Sorry, etwas ist schiefgelaufen"))
-    })
-}
-
 /// Stable stderr event: report observable UI evidence, never dump form values or raw HTML.
 /// A null context means the installed userscript did not provide structural IDs.
 pub fn snapshot_log(dom: &DomSnapshot, command_id: u64) -> serde_json::Value {
-    let reload = reload_button(dom);
+    let reload = dom.reload_button();
     serde_json::json!({"event":"bridge.dom_observed", "command_id":command_id, "captured_at":dom.captured_at,
-        "reload_button_visible":reload.is_some(), "generic_error_visible":generic_error(dom),
+        "reload_button_visible":reload.is_some(), "generic_error_visible":dom.has_generic_error(),
         "context_testids":reload.and_then(|b| b.get("context_testids")),
         "field_count":dom.fields.len(), "menu_count":dom.overlays.len(), "option_count":dom.open_options.len()})
 }
 
 fn check_form(dom: &DomSnapshot) -> Result<(), &'static str> {
-    if reload_button(dom).is_some() || generic_error(dom) {
-        return Err(
-            "Vinted zeigt einen Fehler. Keine weitere Auswahl, kein automatisches Neuladen.",
-        );
-    }
-    Ok(())
+    dom.ensure_no_vinted_error()
 }
 
 // Read IDs from the current rendering: group rows are buttons, leaves are radios.

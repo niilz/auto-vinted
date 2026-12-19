@@ -107,6 +107,26 @@ impl DomSnapshot {
     pub fn is_draft_page(&self) -> bool {
         self.url.split(['?', '#']).next() == Some("https://www.vinted.de/items/new")
     }
+    pub fn reload_button(&self) -> Option<&serde_json::Value> {
+        self.buttons
+            .iter()
+            .find(|b| b["label"] == "Seite neu laden")
+    }
+    pub fn has_generic_error(&self) -> bool {
+        self.open_options.iter().any(|o| {
+            o["text"]
+                .as_str()
+                .is_some_and(|s| s.contains("Sorry, etwas ist schiefgelaufen"))
+        })
+    }
+    pub fn ensure_no_vinted_error(&self) -> Result<(), &'static str> {
+        if self.reload_button().is_some() || self.has_generic_error() {
+            return Err(
+                "Vinted zeigt einen Fehler. Keine weitere Aktion, kein automatisches Neuladen.",
+            );
+        }
+        Ok(())
+    }
     pub fn controls(&self) -> impl Iterator<Item = FormControl<'_>> {
         self.fields.iter().map(|field| FormControl {
             id: field["data_testid"]

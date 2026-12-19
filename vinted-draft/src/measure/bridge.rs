@@ -187,19 +187,6 @@ fn lookup_measurement_cm(field: &MeasurementField, values: &BTreeMap<String, f64
     None
 }
 
-fn ensure_no_vinted_error(dom: &DomSnapshot) -> Result<(), &'static str> {
-    let has_reload = dom.buttons.iter().any(|b| b["label"] == "Seite neu laden");
-    let has_banner = dom.open_options.iter().any(|o| {
-        o["text"]
-            .as_str()
-            .is_some_and(|s| s.contains("Sorry, etwas ist schiefgelaufen"))
-    });
-    if has_reload || has_banner {
-        return Err("Vinted zeigt einen Fehler. Keine Maß-Eingabe, kein automatisches Neuladen.");
-    }
-    Ok(())
-}
-
 /// Discover all live `measurement-*--input` fields, enter every matching value
 /// rounded to whole centimeters (matching Vinted's input hint), verify each
 /// entered value in the DOM, and report any unmeasured required fields.
@@ -208,7 +195,7 @@ pub fn apply_measurements_to_bridge(
     values: &BTreeMap<String, f64>,
 ) -> Result<MeasurementApplyReport, Error> {
     let mut current = bridge.inspect("auto-measurements-start")?;
-    ensure_no_vinted_error(&current)?;
+    current.ensure_no_vinted_error()?;
 
     let discovered = extract_measurement_fields(&current);
     let mut filled = Vec::new();
@@ -253,7 +240,7 @@ pub fn apply_measurements_to_bridge(
         if lookup(&current).is_some_and(|f| f.current_value.is_none()) {
             bridge.set_text(&field.target_id, &formatted)?;
             current = bridge.inspect(&format!("auto-measurements-after-{}", field.key))?;
-            ensure_no_vinted_error(&current)?;
+            current.ensure_no_vinted_error()?;
         }
         if !lookup(&current).is_some_and(|f| f.current_value.as_deref() == Some(&formatted)) {
             warnings.push(format!("{}: Maß nicht bestätigt", field.display_name));

@@ -147,25 +147,10 @@ impl CategoryChooser for JevCategoryChooser<'_> {
     }
 }
 
-fn ensure_no_vinted_error(dom: &DomSnapshot) -> Result<(), &'static str> {
-    let has_reload = dom.buttons.iter().any(|b| b["label"] == "Seite neu laden");
-    let has_banner = dom.open_options.iter().any(|o| {
-        o["text"]
-            .as_str()
-            .is_some_and(|s| s.contains("Sorry, etwas ist schiefgelaufen"))
-    });
-    if has_reload || has_banner {
-        return Err(
-            "Vinted zeigt einen Fehler. Keine weitere Auswahl, kein automatisches Neuladen.",
-        );
-    }
-    Ok(())
-}
-
 /// Extract selectable `catalog-<digits>` controls from an open Vinted category menu.
 /// Back-navigation headers do not carry `catalog-<digits>` IDs and are ignored.
 pub fn extract_category_options(dom: &DomSnapshot) -> Result<Vec<CategoryOption>, &'static str> {
-    ensure_no_vinted_error(dom)?;
+    dom.ensure_no_vinted_error()?;
     if dom.overlays.is_empty() {
         return Err("Kein geöffnetes Kategorie-Menü im DOM sichtbar");
     }
@@ -238,12 +223,12 @@ pub fn select_category_tree(
     config: &CategoryTreeConfig,
 ) -> Result<CategorySelectionReport, Error> {
     let mut current = bridge.inspect("category-tree-start")?;
-    ensure_no_vinted_error(&current)?;
+    current.ensure_no_vinted_error()?;
 
     if current.overlays.is_empty() {
         let _ = bridge.click_id(CATEGORY_TRIGGER_TESTID)?;
         current = bridge.inspect("category-tree-opened")?;
-        ensure_no_vinted_error(&current)?;
+        current.ensure_no_vinted_error()?;
     }
 
     let mut path = Vec::new();
@@ -307,7 +292,7 @@ pub fn select_category_tree(
         // dropdown, replay already-selected levels, and retry the click once.
         if let Err(err) = bridge.click_id(&chosen_opt.id) {
             let probe = bridge.inspect("category-tree-recover")?;
-            ensure_no_vinted_error(&probe)?;
+            probe.ensure_no_vinted_error()?;
             if !probe.overlays.is_empty() {
                 return Err(err);
             }

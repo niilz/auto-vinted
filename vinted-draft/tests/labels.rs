@@ -301,3 +301,134 @@ fn no_tags_found_skips_matching_calls_completely() {
     assert!(report.size.is_none());
     assert_eq!(report.warnings.len(), 2);
 }
+
+#[test]
+fn bundled_scan_shares_one_call_per_photo_across_brand_size_and_materials() {
+    use vinted_draft::labels::{analyze_brand_and_size_with_scan, scan_photos_for_all_labels};
+    use vinted_draft::materials::{
+        MaterialOption, MaterialOptionsConfig, analyze_materials_with_scan,
+    };
+
+    let dir = temp_dir("labels-bundled-");
+    let overview = dir.path().join("overview.jpg");
+    let tag_photo = dir.path().join("tag.jpg");
+    write_photo(&overview, 600, 600, [100, 100, 100]);
+    write_photo(&tag_photo, 600, 600, [40, 60, 80]);
+
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let client = mock_client(&server);
+    let scan_calls = Arc::new(AtomicUsize::new(0));
+    let scan_calls_srv = Arc::clone(&scan_calls);
+
+    // Expect: 2 scan calls (6 questions each) + 1 brand match + 1 size match + 1 material batch = 5 calls total.
+    let handle = thread::spawn(move || {
+        for step in 0..5 {
+            let mut req = server
+                .recv_timeout(Duration::from_secs(8))
+                .unwrap()
+                .expect("missing SDK request");
+            let body: Value = serde_json::from_reader(req.as_reader()).unwrap();
+            let q = body["questions"].as_object().unwrap();
+            if q.contains_key("material_label_present") {
+                assert_eq!(q.len(), 6, "all 6 label questions must be bundled");
+                let idx = scan_calls_srv.fetch_add(1, Ordering::SeqCst);
+                if idx == 0 {
+                    respond(
+                        req,
+                        json!({
+                            "brand_label_present": {"type": "noul", "noul": 0.05},
+                            "brand_label_box": box_ans(0.1, 0.1, 0.2, 0.2),
+                            "size_label_present": {"type": "noul", "noul": 0.05},
+                            "size_label_box": box_ans(0.1, 0.1, 0.2, 0.2),
+                            "material_label_present": {"type": "noul", "noul": 0.05},
+                            "material_label_box": box_ans(0.1, 0.1, 0.2, 0.2),
+                        }),
+                    );
+                } else {
+                    respond(
+                        req,
+                        json!({
+                            "brand_label_present": {"type": "noul", "noul": 0.94},
+                            "brand_label_box": box_ans(0.1, 0.1, 0.5, 0.4),
+                            "size_label_present": {"type": "noul", "noul": 0.91},
+                            "size_label_box": box_ans(0.5, 0.1, 0.9, 0.4),
+                            "material_label_present": {"type": "noul", "noul": 0.96},
+                            "material_label_box": box_ans(0.1, 0.5, 0.9, 0.9),
+                        }),
+                    );
+                }
+            } else if q.contains_key("brand") {
+                respond(
+                    req,
+                    json!({
+                        "brand_readable": {"type": "noul", "noul": 0.96},
+                        "brand_fits": {"type": "noul", "noul": 0.95},
+                        "brand": {
+                            "type": "choice",
+                            "choice": "COS",
+                            "probabilities": {"COS": 0.98, "Zara": 0.02},
+                            "confidence": 0.98
+                        }
+                    }),
+                );
+            } else if q.contains_key("size") {
+                respond(
+                    req,
+                    json!({
+                        "size_readable": {"type": "noul", "noul": 0.95},
+                        "size_fits": {"type": "noul", "noul": 0.94},
+                        "size": {
+                            "type": "choice",
+                            "choice": "M",
+                            "probabilities": {"M": 0.97, "L": 0.03},
+                            "confidence": 0.97
+                        }
+                    }),
+                );
+            } else {
+                assert_eq!(step, 4);
+                respond(
+                    req,
+                    json!({
+                        "label_readable": {"type": "noul", "noul": 0.95},
+                        "mat_0": {"type": "noul", "noul": 0.96},
+                    }),
+                );
+            }
+        }
+    });
+
+    let scan = scan_photos_for_all_labels(&client, &[overview, tag_photo]).unwrap();
+    let brand_size = analyze_brand_and_size_with_scan(
+        &client,
+        &scan,
+        &["COS".into(), "Zara".into()],
+        &["M".into(), "L".into()],
+        &LabelDetectConfig::default(),
+    )
+    .unwrap();
+    let materials = analyze_materials_with_scan(
+        &client,
+        &scan,
+        &[MaterialOption {
+            id: "material-44".into(),
+            label: "Baumwolle".into(),
+            checked: false,
+        }],
+        &MaterialOptionsConfig::default(),
+    )
+    .unwrap();
+    handle.join().unwrap();
+
+    assert_eq!(scan_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        brand_size.brand.as_ref().map(|b| b.label.as_str()),
+        Some("COS")
+    );
+    assert_eq!(
+        brand_size.size.as_ref().map(|s| s.label.as_str()),
+        Some("M")
+    );
+    assert_eq!(materials.selected.len(), 1);
+    assert_eq!(materials.selected[0].label, "Baumwolle");
+}

@@ -115,6 +115,36 @@ pub fn extract_material_options(dom: &DomSnapshot) -> Vec<MaterialOption> {
     options
 }
 
+/// Crop and evaluate materials using a precomputed [`crate::labels::PhotoTagScan`]
+/// without re-uploading full photos to Jev.
+pub fn analyze_materials_with_scan(
+    client: &Client,
+    scan: &crate::labels::PhotoTagScan,
+    options: &[MaterialOption],
+    config: &MaterialOptionsConfig,
+) -> Result<MaterialAnalysis, Error> {
+    let mut warnings = scan.warnings.clone();
+    if options.is_empty() {
+        warnings.push("Keine Material-Optionen aus dem Live-DOM vorhanden.".into());
+        return Ok(empty_analysis(warnings));
+    }
+    let Some(best_label) = scan.material.as_ref() else {
+        warnings.push(
+            "Kein eindeutiges Material-Etikett auf den Fotos erkannt; Materialien bleiben offen."
+                .into(),
+        );
+        return Ok(empty_analysis(warnings));
+    };
+    analyze_material_candidate(
+        client,
+        &best_label.photo_path,
+        best_label.box_px,
+        options,
+        config,
+        warnings,
+    )
+}
+
 /// Three-step Jev material workflow:
 /// 1. Scan each photo once (`Noul` + `Box`) for a fiber-composition label.
 /// 2. Crop the best confirmed label locally from the upright full-resolution photo.
@@ -144,7 +174,25 @@ pub fn analyze_materials(
         return Ok(empty_analysis(warnings));
     };
 
-    let cropped_jpeg = crop_label_jpeg(&best_label.photo_path, best_label.box_px)?;
+    analyze_material_candidate(
+        client,
+        &best_label.photo_path,
+        best_label.box_px,
+        options,
+        config,
+        warnings,
+    )
+}
+
+fn analyze_material_candidate(
+    client: &Client,
+    photo_path: &Path,
+    box_px: [u32; 4],
+    options: &[MaterialOption],
+    config: &MaterialOptionsConfig,
+    mut warnings: Vec<String>,
+) -> Result<MaterialAnalysis, Error> {
+    let cropped_jpeg = crop_label_jpeg(photo_path, box_px)?;
     let crop_path = if let Some(out) = &config.crop_out {
         File::create_new(out)?.write_all(&cropped_jpeg)?;
         Some(out.display().to_string())
@@ -175,8 +223,8 @@ pub fn analyze_materials(
         schema_version: SCHEMA_VERSION,
         provider: "jev".into(),
         model: MODEL.into(),
-        source_photo: Some(best_label.photo_path.display().to_string()),
-        label_box: Some(best_label.box_px),
+        source_photo: Some(photo_path.display().to_string()),
+        label_box: Some(box_px),
         label_crop_path: crop_path,
         readable: Some(readable),
         readable_probability: Some(readable_probability),

@@ -13,7 +13,7 @@ function context() {
   vm.runInNewContext(
     script.replace(
       "  function mountPanel()",
-      `Object.assign(globalThis,{executeCommand,handleFor,resolveHandle,selectOption,verifyText});\n  function mountPanel()`,
+      `Object.assign(globalThis,{executeCommand,handleFor,resolveHandle,selectOption,verifyText,writePrice,snapshotValue});\n  function mountPanel()`,
     ),
     api,
   );
@@ -51,6 +51,52 @@ test("rejects reverted edits and accepts localized prices", () => {
     verifyText("price-input--input", "18,00", "18.00 €"),
   );
   assert.throws(() => verifyText("price-input--input", "18,00", "1800"));
+});
+test("price uses machine input, blurs before verifying and retries only a rejected format", async () => {
+  const { writePrice } = context();
+  const attempts = [];
+  const field = {
+    value: "",
+    blur() {
+      this.value = this.value === "18,50" ? "18,50 €" : "NaN €";
+    },
+  };
+  const write = (el, value) => {
+    attempts.push(value);
+    el.value = value;
+  };
+  await writePrice(
+    "18,50",
+    () => field,
+    write,
+    async () => {},
+  );
+  assert.deepEqual(attempts, ["18.50", "18,50"]);
+  field.blur = () => {};
+  await writePrice(
+    "18,00",
+    () => field,
+    write,
+    async () => {},
+  );
+  assert.equal(field.value, "18");
+  await assert.rejects(
+    writePrice(
+      "NaN",
+      () => field,
+      write,
+      async () => {},
+    ),
+  );
+  assert.equal(attempts.length, 3);
+});
+test("long multi-paragraph description survives inspection", () => {
+  const { snapshotValue, verifyText } = context();
+  const text = "B".repeat(165) + "\n\nDetails";
+  assert.equal(snapshotValue("description--input", text), text);
+  assert.throws(() =>
+    verifyText("description--input", text, text.slice(0, 120)),
+  );
 });
 test("no browser commands after navigation", async () => {
   const api = context();

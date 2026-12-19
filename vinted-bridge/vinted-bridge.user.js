@@ -205,6 +205,12 @@
       throw new Error("Keine eindeutige aktive Option");
     return matches[0].value;
   }
+  function snapshotValue(id, raw) {
+    // Listing text is compared with the submitted value, not a 120-character preview.
+    return id === "description--input" || id === "title--input"
+      ? String(raw).slice(0, 16384)
+      : cleanText(String(raw)).slice(0, 120);
+  }
   function extractDomSnapshot(note) {
     visibleControls.clear();
     const fields = [];
@@ -239,7 +245,9 @@
         data_testid: el.getAttribute("data-testid"),
         label: resolveLabel(el),
         placeholder: cleanText(el.getAttribute("placeholder")),
-        value: cleanText(String(rawVal)).slice(0, 120) || undefined,
+        value:
+          snapshotValue(el.getAttribute("data-testid") || el.id, rawVal) ||
+          undefined,
         readonly: el.hasAttribute("readonly") || undefined,
         checked:
           inputType === "checkbox" || inputType === "radio"
@@ -431,6 +439,42 @@
       (!!el.closest('[data-radix-popper-content-wrapper],[role="listbox"]') &&
         el.matches('li,label,[role="menuitem"],[data-testid*="option"]'))
     );
+  }
+  async function writePrice(
+    raw,
+    lookup = () => findTextInput("price-input--input"),
+    write = setReactInputValue,
+    settle = () => sleep(SETTLE_AFTER_TEXT_MS),
+  ) {
+    const match = /^(\d+)(?:[,.](\d{1,2}))?$/.exec(raw);
+    if (!match) throw new Error("Ungültiger Preis");
+    const whole = match[1],
+      fraction = (match[2] ?? "").padEnd(2, "0");
+    const cents = Number(whole) * 100 + Number(fraction);
+    if (!Number.isSafeInteger(cents) || cents <= 0 || cents > 4294967295)
+      throw new Error("Ungültiger Preis");
+    // The mask may only parse on blur. Resolve the control again after React renders.
+    const formats =
+      fraction === "00"
+        ? [whole, whole + ".00", whole + ",00"]
+        : [whole + "." + fraction, whole + "," + fraction];
+    for (const value of formats) {
+      const el = lookup();
+      if (!el) throw new Error("Preisfeld fehlt");
+      write(el, value);
+      el.blur();
+      await settle();
+      const current = lookup();
+      if (!current || !onDraftPage()) throw new Error("Preisfeld fehlt");
+      try {
+        verifyText("price-input--input", raw, current.value);
+        return;
+      } catch {
+        // Never overwrite a different valid price (e.g. a concurrent manual edit).
+        if (!/^(?:NaN)?\s*€?$/i.test(current.value.trim())) break;
+      }
+    }
+    throw new Error("Preis nicht bestätigt");
   }
   function verifyText(target, expected, current) {
     if (target === "price-input--input") {
@@ -755,13 +799,14 @@
         if (!el) {
           throw new Error(`Textfeld nicht gefunden: ${cmd.target}`);
         }
-        setReactInputValue(el, cmd.value);
-        await sleep(SETTLE_AFTER_TEXT_MS);
-        if (
-          ["title--input", "description--input", "price-input--input"].includes(
-            cmd.target,
-          )
-        ) {
+        if (cmd.target === "price-input--input") await writePrice(cmd.value);
+        else {
+          setReactInputValue(el, cmd.value);
+          if (["title--input", "description--input"].includes(cmd.target))
+            el.blur?.();
+          await sleep(SETTLE_AFTER_TEXT_MS);
+        }
+        if (["title--input", "description--input"].includes(cmd.target)) {
           const actual = findTextInput(cmd.target);
           if (!actual) throw new Error("Feld nicht mehr vorhanden");
           verifyText(cmd.target, cmd.value, actual.value);

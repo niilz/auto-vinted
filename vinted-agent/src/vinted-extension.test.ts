@@ -329,6 +329,7 @@ test("vinted_update_attributes never exposes publish button", async () => {
 
   const ext = createVintedExtension({
     repoRoot: path.resolve(process.cwd(), ".."),
+    price: "18",
     photos: ["/input/shirt.jpg"],
     runner: fakeRunner,
   });
@@ -354,6 +355,7 @@ test("vinted_update_attributes never exposes publish button", async () => {
   assert.equal(settled.status, "done");
   assert.equal(invoked.length, 3);
   assert.equal(invoked[0][0], "create");
+  assert.equal(invoked[0][invoked[0].indexOf("--price") + 1], "18");
   assert.deepEqual(invoked[1], [
     "bridge-exec",
     "auto-attributes",

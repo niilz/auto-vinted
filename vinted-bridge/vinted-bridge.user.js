@@ -510,6 +510,18 @@
         el.matches('li,label,[role="menuitem"],[data-testid*="option"]'))
     );
   }
+  function parseEuroCents(raw) {
+    const cleaned = cleanText(raw).replace(/\s*€$/, "");
+    const match = /^(\d+)(?:[,.](\d{1,2}))?$/.exec(cleaned);
+    if (!match) return null;
+    const whole = match[1];
+    const fraction = (match[2] ?? "").padEnd(2, "0");
+    const cents = Number(whole) * 100 + Number(fraction);
+    if (!Number.isSafeInteger(cents) || cents <= 0 || cents > 4294967295) {
+      return null;
+    }
+    return { whole, fraction, cents };
+  }
   async function writePrice(
     raw,
     lookup = () => findTextInput("price-input--input"),
@@ -526,13 +538,9 @@
         }
       }),
   ) {
-    const match = /^(\d+)(?:[,.](\d{1,2}))?$/.exec(raw);
-    if (!match) throw new Error("Ungültiger Preis");
-    const whole = match[1],
-      fraction = (match[2] ?? "").padEnd(2, "0");
-    const cents = Number(whole) * 100 + Number(fraction);
-    if (!Number.isSafeInteger(cents) || cents <= 0 || cents > 4294967295)
-      throw new Error("Ungültiger Preis");
+    const parsed = parseEuroCents(raw);
+    if (!parsed) throw new Error("Ungültiger Preis");
+    const { whole, fraction } = parsed;
     // The mask may only parse on blur. Resolve the control again after React renders.
     const formats =
       fraction === "00"
@@ -558,13 +566,9 @@
   }
   function verifyText(target, expected, current) {
     if (target === "price-input--input") {
-      const cents = (raw) => {
-        const amount = cleanText(raw).replace(/\s*€$/, "").replace(",", ".");
-        return /^\d+(?:\.\d{1,2})?$/.test(amount)
-          ? Math.round(Number(amount) * 100)
-          : NaN;
-      };
-      if (cents(expected) === cents(current)) return;
+      const exp = parseEuroCents(expected);
+      const cur = parseEuroCents(current);
+      if (exp && cur && exp.cents === cur.cents) return;
     } else if (cleanText(expected) === cleanText(current)) return;
     throw new Error("Eingabe wurde nicht bestätigt");
   }
@@ -606,7 +610,7 @@
     el.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  function findTextInput(target, allowLabel = false) {
+  function findTextInput(target) {
     if (/^vd-\d+$/.test(target)) return resolveHandle(target);
     const byTestId = document.querySelector(
       `[data-testid="${CSS.escape(target)}"]`,
@@ -618,142 +622,45 @@
     if (byId && isVisible(byId) && !byId.hasAttribute("readonly")) {
       return byId;
     }
-
-    if (!allowLabel) return null;
-    const needle = target.toLowerCase();
-    const candidates = Array.from(
-      document.querySelectorAll("input, textarea"),
-    ).filter((el) => {
-      if (isInSiteChrome(el) || !isVisible(el) || el.hasAttribute("readonly"))
-        return false;
-      const type = (el.getAttribute("type") || "text").toLowerCase();
-      return ![
-        "hidden",
-        "password",
-        "file",
-        "checkbox",
-        "radio",
-        "submit",
-        "button",
-      ].includes(type);
-    });
-
-    const matches = [];
-    for (const el of candidates) {
-      const label = resolveLabel(el).toLowerCase();
-      const name = (el.getAttribute("name") || "").toLowerCase();
-      const id = (el.getAttribute("id") || "").toLowerCase();
-      const testId = (el.getAttribute("data-testid") || "").toLowerCase();
-      if (needle && [label, name, id, testId].includes(needle))
-        matches.push(el);
-    }
-    return matches.length === 1 ? matches[0] : null;
+    return null;
   }
 
   function findClickableTarget(target, exact) {
+    if (isForbiddenPublishElement(null, target)) {
+      throw new Error("Veröffentlichen ('Hochladen') ist gesperrt.");
+    }
     if (/^vd-\d+$/.test(target)) {
       const el = resolveHandle(target);
       return el && isVisible(el) && allowedControl(el, target) ? el : null;
     }
-    if (isForbiddenPublishElement(null, target)) {
-      throw new Error("Veröffentlichen ('Hochladen') ist gesperrt.");
+    for (const el of [
+      document.querySelector(`[data-testid="${CSS.escape(target)}"]`),
+      document.getElementById(target),
+    ]) {
+      if (el && isVisible(el) && allowedControl(el, target)) return el;
     }
 
-    const byTestId = document.querySelector(
-      `[data-testid="${CSS.escape(target)}"]`,
-    );
-    if (byTestId && isVisible(byTestId) && allowedControl(byTestId, target)) {
-      if (isForbiddenPublishElement(byTestId, target)) {
-        throw new Error("Veröffentlichen ('Hochladen') ist gesperrt.");
-      }
-      return byTestId;
-    }
-
-    const byId = document.getElementById(target);
-    if (byId && isVisible(byId) && allowedControl(byId, target)) {
-      if (isForbiddenPublishElement(byId, target)) {
-        throw new Error("Veröffentlichen ('Hochladen') ist gesperrt.");
-      }
-      return byId;
-    }
-
+    // Fallback for text-addressed controls (e.g. modal links/buttons without stable IDs).
     const needle = cleanText(target).toLowerCase();
-    const selector = [
-      "button",
-      '[role="button"]',
-      '[role="option"]',
-      '[role="menuitem"]',
-      '[role="radio"]',
-      '[role="checkbox"]',
-      'input[type="checkbox"]',
-      'input[type="radio"]',
-      "label",
-      "li",
-      '[class*="Cell__cell"]',
-      "[data-testid]",
-    ].join(", ");
-
-    let best = null;
-    let bestScore = 0;
-    let bestLen = Infinity;
-
-    for (const el of document.querySelectorAll(selector)) {
-      if (isInSiteChrome(el) || !isVisible(el)) continue;
-      if (!allowedControl(el, target)) continue;
-
-      const text = cleanText(
-        el.textContent || el.getAttribute("aria-label") || el.value,
-      ).toLowerCase();
-      const titleChild = el.querySelector(
-        '[class*="Cell__title"], [class*="title"]',
-      );
-      const titleText = titleChild
-        ? cleanText(titleChild.textContent).toLowerCase()
-        : "";
-      const labelText = resolveLabel(el).toLowerCase();
-      const testId = (el.getAttribute("data-testid") || "").toLowerCase();
-
-      let score = 0;
-      if (testId === needle) {
-        score = 100;
-      } else if (text === needle || titleText === needle) {
-        score = 90;
-      } else if (!exact && labelText === needle) {
-        score = 80;
-      } else if (
-        !exact &&
-        (titleText.startsWith(needle) || text.startsWith(needle))
-      ) {
-        score = 65;
-      } else if (
-        !exact &&
-        (text.includes(needle) ||
-          labelText.includes(needle) ||
-          testId.includes(needle))
-      ) {
-        score = 45;
-      }
-
-      if (score === 0) continue;
-
-      // Prefer items inside an open overlay/dropdown menu over background form labels.
-      if (
-        el.closest(
-          '[role="dialog"], [role="listbox"], [role="menu"], [class*="dropdown"], [class*="Dropdown"]',
-        )
-      ) {
-        score += 5;
-      }
-
-      const len = text.length || 999;
-      if (score > bestScore || (score === bestScore && len < bestLen)) {
-        bestScore = score;
-        bestLen = len;
-        best = el;
-      }
-    }
-
-    return best;
+    const selector =
+      'button, [role="button"], [role="option"], [role="menuitem"], [role="radio"], [role="checkbox"], label, li';
+    const overlaySelector =
+      '[role="dialog"], [role="listbox"], [role="menu"], [class*="dropdown"], [class*="Dropdown"]';
+    const matches = Array.from(document.querySelectorAll(selector)).filter(
+      (el) => {
+        if (isInSiteChrome(el) || !isVisible(el) || !allowedControl(el, target))
+          return false;
+        const text = cleanText(
+          el.textContent || el.getAttribute("aria-label") || el.value,
+        ).toLowerCase();
+        return exact
+          ? text === needle
+          : text === needle || text.includes(needle);
+      },
+    );
+    return (
+      matches.find((el) => el.closest(overlaySelector)) ?? matches[0] ?? null
+    );
   }
 
   async function dispatchDomClick(el) {

@@ -57,10 +57,131 @@ pub struct BrandSizeReport {
     pub warnings: Vec<String>,
 }
 
-struct TagCandidate {
-    photo_path: PathBuf,
-    probability: f64,
-    box_px: [u32; 4],
+#[derive(Debug, Clone)]
+pub struct TagCandidate {
+    pub photo_path: PathBuf,
+    pub probability: f64,
+    pub box_px: [u32; 4],
+}
+
+/// Combined label-detection result from a single 6-question Jev scan per photo
+/// (brand, size, and material labels).
+#[derive(Debug, Clone, Default)]
+pub struct PhotoTagScan {
+    pub brand: Option<TagCandidate>,
+    pub size: Option<TagCandidate>,
+    pub material: Option<TagCandidate>,
+    pub warnings: Vec<String>,
+}
+
+/// Scan all photos once, bundling brand, size, and material label detection
+/// into a single 6-question Jev call per photo.
+pub fn scan_photos_for_all_labels(
+    client: &Client,
+    photos: &[PathBuf],
+) -> Result<PhotoTagScan, Error> {
+    let mut scan = PhotoTagScan::default();
+    for path in photos {
+        let prepared = prepare_upload_jpeg(path)?;
+        let image = Image::from_bytes(&prepared.jpeg_bytes)?;
+        let questions = Questions::new()
+            .with(
+                "brand_label_present",
+                Noul::new(
+                    "Does `photo` show a garment brand label or printed brand name/logo on a tag?",
+                ),
+            )
+            .with(
+                "brand_label_box",
+                BoxQuestion::new("Locate the garment brand label or brand logo in `photo`."),
+            )
+            .with(
+                "size_label_present",
+                Noul::new(
+                    "Does `photo` show a garment tag or label with a printed clothing size (e.g. XS, S, M, L, XL, or a numeric size)?",
+                ),
+            )
+            .with(
+                "size_label_box",
+                BoxQuestion::new(
+                    "Locate the garment tag or label showing the printed size in `photo`.",
+                ),
+            )
+            .with(
+                "material_label_present",
+                Noul::new(
+                    "Does `photo` show a garment material or fiber-composition label (listing fabric materials, not just a brand logo or wash icons)?",
+                ),
+            )
+            .with(
+                "material_label_box",
+                BoxQuestion::new(
+                    "Locate the garment material/fiber-composition label in `photo`.",
+                ),
+            );
+
+        let response = client
+            .system_one(json!({ "photo": "img-tag-scan-01" }), questions)
+            .model(MODEL)
+            .image("img-tag-scan-01", image)
+            .send_once("label_scan")?;
+
+        update_best(
+            &mut scan.brand,
+            extract_candidate(
+                &response,
+                "brand_label_present",
+                "brand_label_box",
+                path,
+                prepared.original_size,
+                &mut scan.warnings,
+            )?,
+        );
+        update_best(
+            &mut scan.size,
+            extract_candidate(
+                &response,
+                "size_label_present",
+                "size_label_box",
+                path,
+                prepared.original_size,
+                &mut scan.warnings,
+            )?,
+        );
+        update_best(
+            &mut scan.material,
+            extract_candidate(
+                &response,
+                "material_label_present",
+                "material_label_box",
+                path,
+                prepared.original_size,
+                &mut scan.warnings,
+            )?,
+        );
+    }
+    Ok(scan)
+}
+
+/// Crop and match brand + size using a precomputed [`PhotoTagScan`] without
+/// re-uploading full photos to Jev.
+pub fn analyze_brand_and_size_with_scan(
+    client: &Client,
+    scan: &PhotoTagScan,
+    brand_candidates: &[String],
+    size_options: &[String],
+    config: &LabelDetectConfig,
+) -> Result<BrandSizeReport, Error> {
+    let mut warnings = scan.warnings.clone();
+    resolve_brand_and_size(
+        client,
+        scan.brand.as_ref(),
+        scan.size.as_ref(),
+        brand_candidates,
+        size_options,
+        config,
+        &mut warnings,
+    )
 }
 
 /// Scan all photos once (bundling brand + size label detection into one Jev
@@ -80,15 +201,34 @@ pub fn analyze_brand_and_size(
     }
 
     let (best_brand, best_size) = scan_photos_for_tags(client, photos, &mut warnings)?;
+    resolve_brand_and_size(
+        client,
+        best_brand.as_ref(),
+        best_size.as_ref(),
+        brand_candidates,
+        size_options,
+        config,
+        &mut warnings,
+    )
+}
 
+fn resolve_brand_and_size(
+    client: &Client,
+    best_brand: Option<&TagCandidate>,
+    best_size: Option<&TagCandidate>,
+    brand_candidates: &[String],
+    size_options: &[String],
+    config: &LabelDetectConfig,
+    warnings: &mut Vec<String>,
+) -> Result<BrandSizeReport, Error> {
     let (brand, brand_crop_path) = match best_brand {
         Some(cand) => resolve_tag(
             client,
-            &cand,
+            cand,
             brand_candidates,
             config.brand_crop_out.as_deref(),
             TagKind::Brand,
-            &mut warnings,
+            warnings,
         )?,
         None => {
             warnings.push("Kein eindeutiges Marken-Etikett auf den Fotos erkannt.".into());
@@ -99,11 +239,11 @@ pub fn analyze_brand_and_size(
     let (size, size_crop_path) = match best_size {
         Some(cand) => resolve_tag(
             client,
-            &cand,
+            cand,
             size_options,
             config.size_crop_out.as_deref(),
             TagKind::Size,
-            &mut warnings,
+            warnings,
         )?,
         None => {
             warnings.push("Kein eindeutiges Größen-Etikett auf den Fotos erkannt.".into());
@@ -119,7 +259,7 @@ pub fn analyze_brand_and_size(
         size,
         brand_crop_path,
         size_crop_path,
-        warnings,
+        warnings: std::mem::take(warnings),
     })
 }
 

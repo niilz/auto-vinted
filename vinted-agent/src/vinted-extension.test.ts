@@ -464,3 +464,124 @@ test("vinted_update_attributes never exposes publish button", async () => {
   assert.deepEqual(invoked[2], ["bridge-exec", "package-size", "Mittel"]);
   await harness.close(context);
 });
+
+test("partial failure in vinted_create blocks re-create but unlocks live repair tools", async () => {
+  const context = BACKGROUND_CONTEXT;
+  const invoked: string[][] = [];
+  const fakeRunner: VintedCliRunner = async (args) => {
+    invoked.push([...args]);
+    if (args[0] === "create") {
+      return {
+        exitCode: 1,
+        stdout: "",
+        stderr: "Bridge-Befehl fehlgeschlagen",
+      };
+    }
+    if (args[0] === "bridge-exec" && args[1] === "inspect") {
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          snapshot: {
+            url: "https://www.vinted.de/items/new",
+            buttons: [
+              {
+                data_testid: "media-select-grid-delete-button-0",
+                photo_ref: "ref-1",
+              },
+            ],
+            inputs: [{ value: "COS Shirt" }],
+          },
+        }),
+        stderr: "",
+      };
+    }
+    if (args[0] === "bridge-exec" && args[1] === "auto-attributes") {
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ size: "M", warnings: [] }),
+        stderr: "",
+      };
+    }
+    return { exitCode: 1, stdout: "", stderr: "unexpected" };
+  };
+
+  const models = createModels();
+  const faux = fauxProvider({
+    provider: "faux-partial",
+    models: [{ id: "faux-1", input: ["text"] }],
+  });
+  models.setProvider(faux.provider);
+  faux.setResponses([
+    fauxAssistantMessage(
+      [
+        fauxToolCall("vinted_create", {
+          photos: ["photo-1"],
+          title: "COS Shirt",
+          description: "Baumwolle",
+          price: "18",
+        }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(
+      [
+        fauxToolCall("vinted_create", {
+          photos: ["photo-1"],
+          title: "COS Shirt",
+          description: "Baumwolle",
+          price: "18",
+        }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(
+      [
+        fauxToolCall("vinted_update_attributes", {
+          size: "M",
+        }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage([fauxText("Größe M live nachgetragen.")]),
+  ]);
+
+  const ext = createVintedExtension({
+    repoRoot: path.resolve(process.cwd(), ".."),
+    price: "18",
+    photos: ["/input/shirt.jpg"],
+    runner: fakeRunner,
+  });
+  const registry = createRegistry();
+  registry.install(ext);
+
+  const harness = await Harness.open(
+    new MemoryStorage(),
+    { models, registry },
+    context,
+  );
+  const root = await harness.root(context, {
+    agent: {
+      model: { provider: "faux-partial", modelId: "faux-1" },
+      extensions: [ext],
+    },
+  });
+  const sub = await root.submit(
+    { type: "input", content: "Bitte Entwurf erstellen" },
+    context,
+  );
+  const settled = await sub.wait(context);
+  assert.equal(settled.status, "done");
+  // First create failed -> inspect ran -> second create was blocked (no second CLI call) -> auto-attributes succeeded.
+  assert.equal(
+    invoked.filter((cmd) => cmd[0] === "create").length,
+    1,
+    "vinted_create must not run a second time after partial browser mutation",
+  );
+  assert.ok(
+    invoked.some(
+      (cmd) => cmd[0] === "bridge-exec" && cmd[1] === "auto-attributes",
+    ),
+    "live repair tool must be unlocked in partial state",
+  );
+  await harness.close(context);
+});

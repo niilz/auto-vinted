@@ -184,6 +184,50 @@ export function formatRunOutput(res: CliRunResult): string {
   return res.stdout.trim() || '{"ok":true}';
 }
 
+type PendingMeasurement = { overview: string; analysis: string; dir: string };
+
+type DraftState =
+  | { kind: "idle" }
+  | { kind: "creating" }
+  | { kind: "partial" }
+  | { kind: "editable" }
+  | { kind: "awaiting_measurements"; measurement: PendingMeasurement };
+
+function isEditableState(state: DraftState): boolean {
+  return (
+    state.kind === "partial" ||
+    state.kind === "editable" ||
+    state.kind === "awaiting_measurements"
+  );
+}
+
+function listDraftDirs(root: string): Set<string> {
+  if (!fs.existsSync(root)) return new Set();
+  return new Set(
+    fs.readdirSync(root).filter((name) => name.startsWith("draft-")),
+  );
+}
+
+function countUploadedPhotos(dom: {
+  buttons?: { data_testid?: string }[];
+}): number {
+  return (
+    dom.buttons?.filter((b) =>
+      /^media-select-grid-delete-button-\d+$/.test(b.data_testid ?? ""),
+    ).length ?? 0
+  );
+}
+
+function isEmptyDraftSnapshot(dom: {
+  buttons?: { data_testid?: string }[];
+  inputs?: { value?: string }[];
+}): boolean {
+  const hasPhotos = countUploadedPhotos(dom) > 0;
+  const hasText =
+    dom.inputs?.some((i) => (i.value ?? "").trim().length > 0) ?? false;
+  return !hasPhotos && !hasText;
+}
+
 /**
  * Durable `pi-durable` extension exposing typed tools around the pure-Rust
  * `vinted-draft` CLI and loading the repository's Vinted skills into the
@@ -231,9 +275,9 @@ export function createVintedExtension(
         "Only list keys explicitly supplied by the user or clearly legible on a label, never guesses.",
     }),
   );
-  let pending: { overview: string; analysis: string; dir: string } | undefined;
-  let started = !!binding?.dir;
-  let editable = started;
+  let state: DraftState = binding?.dir
+    ? { kind: "editable" }
+    : { kind: "idle" };
   const restoredGrids: string[] = [];
   if (
     binding?.dir &&
@@ -249,10 +293,13 @@ export function createVintedExtension(
       if (/^grid-(garment|ruler-(left|right|top|bottom))\.png$/.test(name))
         restoredGrids.push(`${photos.grid(path.join(folder, name))}: ${name}`);
     }
-    pending = {
-      overview: photos.original("photo-1"),
-      analysis: path.join(dir, "analysis.json"),
-      dir,
+    state = {
+      kind: "awaiting_measurements",
+      measurement: {
+        overview: photos.original("photo-1"),
+        analysis: path.join(dir, "analysis.json"),
+        dir,
+      },
     };
   }
   // Later choices can reveal measurements after the initial Rust workflow.
@@ -293,10 +340,13 @@ export function createVintedExtension(
       flag: "wx",
     });
     fs.renameSync(checkpoint, path.join(dir, "state.json"));
-    pending = { dir, analysis, overview };
+    state = {
+      kind: "awaiting_measurements",
+      measurement: { dir, analysis, overview },
+    };
   }
   function requireCurrentDraft() {
-    if (!editable)
+    if (!isEditableState(state))
       throw new Error("Kein von diesem Agenten vorbereitetes Formular");
   }
   const readPhoto = defineTool({
@@ -336,10 +386,10 @@ export function createVintedExtension(
       if (args.note) cliArgs.push(args.note);
       const res = await run(cliArgs, vintedDraftDir);
       const observation = JSON.parse(formatRunOutput(res));
-      if (binding?.dir && editable) {
+      if (binding?.dir && isEditableState(state)) {
         binding.check(observation.snapshot);
         if (
-          !pending &&
+          state.kind !== "awaiting_measurements" &&
           observation.open_fields?.some((field: { target: string }) =>
             /^measurement-.+--input$/.test(field.target),
           )
@@ -349,7 +399,7 @@ export function createVintedExtension(
           });
           await rendering;
         }
-        if (pending && restoredGrids.length)
+        if (state.kind === "awaiting_measurements" && restoredGrids.length)
           observation.pending_grids = restoredGrids;
       }
       api.output(JSON.stringify(observation));
@@ -425,9 +475,10 @@ export function createVintedExtension(
         throw new Error("Übersicht photo-1 muss zuerst kommen.");
       for (const photo of files) cliArgs.push("--photo", photo);
       // A child may fail after partially mutating the page. Never retry create automatically.
-      if (started)
+      if (state.kind !== "idle")
         throw new Error("Entwurf bereits gestartet. Bitte in Firefox prüfen.");
-      started = true;
+      const draftsBefore = listDraftDirs(drafts);
+      state = { kind: "creating" };
       photos.resetGrids();
       cliArgs.push("--root", args.root_category ?? "Herren");
       cliArgs.push("--title", args.title);
@@ -438,9 +489,50 @@ export function createVintedExtension(
       if (args.size) cliArgs.push("--size", args.size);
       if (args.condition) cliArgs.push("--condition", args.condition);
       if (args.package_size) cliArgs.push("--package-size", args.package_size);
-      const report = JSON.parse(
-        formatRunOutput(await run(cliArgs, vintedDraftDir)),
-      );
+      let report: Record<string, any>;
+      try {
+        report = JSON.parse(
+          formatRunOutput(await run(cliArgs, vintedDraftDir)),
+        );
+      } catch (err) {
+        // Distinguish preflight failures (form untouched -> retryable) from
+        // partial mutations (unlock live repair tools without allowing re-upload).
+        try {
+          const dom = await inspect();
+          if (isEmptyDraftSnapshot(dom)) {
+            state = { kind: "idle" };
+          } else {
+            state = { kind: "partial" };
+            if (binding && !binding.dir) {
+              const created = [...listDraftDirs(drafts)].filter(
+                (name) => !draftsBefore.has(name),
+              );
+              const photoCount = countUploadedPhotos(dom);
+              if (created.length === 1 && photoCount > 0) {
+                try {
+                  binding.begin(
+                    path.join(drafts, created[0]),
+                    files,
+                    dom,
+                    photoCount,
+                    pairing(),
+                    options.price,
+                    expectedText({ ...args, price }),
+                  );
+                  options.onProgress?.(
+                    `Teilsitzung: ${created[0]} – live reparierbar oder mit --resume fortsetzbar`,
+                  );
+                } catch {
+                  // Do not mask the original create error if resume metadata is incomplete.
+                }
+              }
+            }
+          }
+        } catch {
+          state = { kind: "partial" };
+        }
+        throw err;
+      }
       if (binding) {
         binding.begin(
           report.session_dir,
@@ -483,9 +575,13 @@ export function createVintedExtension(
           grid.id = photos.grid(file);
           delete grid.path;
         }
-        pending = { overview: files[0], analysis, dir };
+        state = {
+          kind: "awaiting_measurements",
+          measurement: { overview: files[0], analysis, dir },
+        };
+      } else {
+        state = { kind: "editable" };
       }
-      editable = true;
       review.record({ ...args, price }, report);
       api.output(
         JSON.stringify({
@@ -525,8 +621,10 @@ export function createVintedExtension(
       ),
     }),
     execute: async (args, api) => {
-      if (!pending) throw new Error("Keine offene Messung");
-      const workDir = fs.mkdtempSync(path.join(pending.dir, "reading-"));
+      if (state.kind !== "awaiting_measurements")
+        throw new Error("Keine offene Messung");
+      const { measurement } = state;
+      const workDir = fs.mkdtempSync(path.join(measurement.dir, "reading-"));
       const inputPath = path.join(workDir, "input.json");
       const reportPath = path.join(workDir, "report.json");
       const overlayPath = path.join(workDir, "overlay.png");
@@ -549,8 +647,8 @@ export function createVintedExtension(
       const measRes = await run(
         [
           "measure",
-          pending.overview,
-          pending.analysis,
+          measurement.overview,
+          measurement.analysis,
           "--input",
           inputPath,
           "--overlay",
@@ -572,10 +670,10 @@ export function createVintedExtension(
           mode: 0o600,
           flag: "wx",
         });
-        fs.renameSync(checkpoint, path.join(pending.dir, "state.json"));
+        fs.renameSync(checkpoint, path.join(measurement.dir, "state.json"));
         binding?.confirm(["Maße"]);
         review.sources.set("Maße", "measured");
-        pending = undefined;
+        state = { kind: "editable" };
       }
 
       api.output(

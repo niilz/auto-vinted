@@ -32,7 +32,7 @@ export class Review {
         args.price === this.price ? "provided" : source("price"),
       );
     if (attrs?.brand)
-      this.sources.set("Marke", args.brand ? "reported" : "label");
+      this.sources.set("Marke", args.brand ? source("brand") : "label");
     if (attrs?.size)
       this.sources.set("Größe", args.size ? source("size") : "label");
     if (attrs?.condition) this.sources.set("Zustand", source("condition"));

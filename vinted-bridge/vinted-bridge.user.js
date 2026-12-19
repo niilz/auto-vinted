@@ -12,12 +12,12 @@
 // @inject-into  content
 // @noframes
 // @connect      127.0.0.1
-// @connect      localhost
 // ==/UserScript==
 
 (function () {
   "use strict";
 
+  const BRIDGE_VERSION = "1.2.0";
   const DEFAULT_BRIDGE_URL = "http://127.0.0.1:4720";
   // Only Violentmonkey stores this secret. Never put it in page storage or the DOM.
   const TOKEN_KEY = "bridgeToken";
@@ -779,7 +779,7 @@
     // These are synthetic DOM events, not trusted OS input. Do not retry clicks:
     // a second attempt could toggle an already-open menu closed again.
     const before = el.getAttribute("aria-expanded");
-    const trace = { version: "0.7.1", before };
+    const trace = { version: BRIDGE_VERSION, before };
     const compatible = el.dispatchEvent(new PointerEvent("pointerdown", init));
     // Give React a turn to commit a pointerdown-driven toggle before sending click.
     await sleep(0);
@@ -912,7 +912,7 @@
       }
 
       case "click": {
-        const el = findClickableTarget(cmd.target, true);
+        const el = findClickableTarget(cmd.target, cmd.exact !== false);
         if (!el) {
           throw new Error(`Klick-Ziel nicht gefunden: ${cmd.target}`);
         }
@@ -1096,7 +1096,7 @@
           <span id="vd-dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#64748b;"></span>
           <span>vinted-draft Auto-Bridge</span>
         </span>
-        <span style="font-size:10px;color:#94a3b8;">v1.2 · nur ausfüllen</span>
+        <span style="font-size:10px;color:#94a3b8;">v${BRIDGE_VERSION} · nur ausfüllen</span>
       </div>
       <div id="vd-status" style="color:#cbd5e1;font-size:11px;line-height:1.35;word-break:break-word;">Verbinde automatisch mit 127.0.0.1:4720…</div>
     `;

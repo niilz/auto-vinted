@@ -2,6 +2,7 @@
 name = "vinted-draft"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 
 [dependencies]
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "pnm"] }
@@ -19,3 +20,10 @@ thiserror = "2"
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"

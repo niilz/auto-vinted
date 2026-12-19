@@ -15,12 +15,14 @@ const expected = expectedText(target);
 test("a previous acknowledgement cannot hide NaN, truncated paragraphs or a new required field", () => {
   const inspect = { snapshot: { fields, buttons: [] }, open_fields: [] };
   assert.deepEqual(validateForm(inspect, expected, {}), []);
+  const [titleField, descField, priceField] = fields;
+  assert.ok(titleField && descField && priceField);
   const invalid = {
     snapshot: {
       fields: [
-        fields[0],
-        { ...fields[1], value: "Blau" },
-        { ...fields[2], value: "NaN €" },
+        titleField,
+        { ...descField, value: "Blau" },
+        { ...priceField, value: "NaN €" },
       ],
       buttons: [],
     },

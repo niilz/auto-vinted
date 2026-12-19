@@ -122,8 +122,10 @@ test("resumed draft discovers late measurements without another upload or model-
     calls.map((c) => c[0]),
     ["bridge-exec", "grid", "bridge-exec"],
   );
-  assert.equal(calls[1][1], photo);
-  assert.equal(calls[1].at(-1), path.join(dir, "measurement"));
+  const gridCall = calls[1];
+  assert.ok(gridCall);
+  assert.equal(gridCall[1], photo);
+  assert.equal(gridCall.at(-1), path.join(dir, "measurement"));
   assert.equal(
     JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8")),
     "awaiting_measurements",
@@ -343,15 +345,17 @@ test("durable harness orchestrates vinted_create and vinted_measure_and_fill wit
 
     // Verify exact Rust CLI invocations (create -> measure -> auto-measurements).
     assert.equal(invoked.length, 3);
-    assert.equal(invoked[0][0], "create");
-    assert.ok(invoked[0].includes("--root"));
-    assert.ok(invoked[0].includes("/input/cos.jpg"));
-    assert.equal(invoked[1][1], "/input/cos.jpg");
-    assert.ok(!invoked[0].includes("--save-draft"));
-    assert.equal(invoked[1][0], "measure");
-    assert.equal(invoked[1][2], path.join(sessionDir, "analysis.json"));
-    assert.ok(invoked[1].at(-1)?.startsWith(sessionDir + path.sep));
-    assert.deepEqual(invoked[2].slice(0, 2), [
+    const [createCmd, measureCmd, autoMeasCmd] = invoked;
+    assert.ok(createCmd && measureCmd && autoMeasCmd);
+    assert.equal(createCmd[0], "create");
+    assert.ok(createCmd.includes("--root"));
+    assert.ok(createCmd.includes("/input/cos.jpg"));
+    assert.equal(measureCmd[1], "/input/cos.jpg");
+    assert.ok(!createCmd.includes("--save-draft"));
+    assert.equal(measureCmd[0], "measure");
+    assert.equal(measureCmd[2], path.join(sessionDir, "analysis.json"));
+    assert.ok(measureCmd.at(-1)?.startsWith(sessionDir + path.sep));
+    assert.deepEqual(autoMeasCmd.slice(0, 2), [
       "bridge-exec",
       "auto-measurements",
     ]);
@@ -451,8 +455,10 @@ test("vinted_update_attributes never exposes publish button", async () => {
   const settled = await sub.wait(context);
   assert.equal(settled.status, "done");
   assert.equal(invoked.length, 3);
-  assert.equal(invoked[0][0], "create");
-  assert.equal(invoked[0][invoked[0].indexOf("--price") + 1], "18");
+  const createCmd = invoked[0];
+  assert.ok(createCmd);
+  assert.equal(createCmd[0], "create");
+  assert.equal(createCmd[createCmd.indexOf("--price") + 1], "18");
   assert.deepEqual(invoked[1], [
     "bridge-exec",
     "auto-attributes",

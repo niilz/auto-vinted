@@ -31,12 +31,18 @@ export function summarizeUsage(
   if (!count) return;
   const summary = `Jev: ${count} Aufrufe · ${ms} ms`;
   if (!complete) return `${summary} · Tokenangaben unvollständig`;
-  const rates = [
-    env.JEV_INPUT_EUR_PER_MILLION,
-    env.JEV_OUTPUT_EUR_PER_MILLION,
-  ].map((v) => (v?.trim() ? Number(v) : NaN));
-  const cost = rates.every((v) => Number.isFinite(v) && v >= 0)
-    ? ` · ca. ${((input * rates[0] + output * rates[1]) / 1_000_000).toFixed(6)} €`
-    : "";
+  const inputRate = env.JEV_INPUT_EUR_PER_MILLION?.trim()
+    ? Number(env.JEV_INPUT_EUR_PER_MILLION)
+    : NaN;
+  const outputRate = env.JEV_OUTPUT_EUR_PER_MILLION?.trim()
+    ? Number(env.JEV_OUTPUT_EUR_PER_MILLION)
+    : NaN;
+  const cost =
+    Number.isFinite(inputRate) &&
+    inputRate >= 0 &&
+    Number.isFinite(outputRate) &&
+    outputRate >= 0
+      ? ` · ca. ${((input * inputRate + output * outputRate) / 1_000_000).toFixed(6)} €`
+      : "";
   return `${summary} · ${input}/${output} Tokens${cost}`;
 }

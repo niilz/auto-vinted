@@ -508,10 +508,11 @@ export function createVintedExtension(
                 (name) => !draftsBefore.has(name),
               );
               const photoCount = countUploadedPhotos(dom);
-              if (created.length === 1 && photoCount > 0) {
+              const createdDir = created[0];
+              if (created.length === 1 && createdDir && photoCount > 0) {
                 try {
                   binding.begin(
-                    path.join(drafts, created[0]),
+                    path.join(drafts, createdDir),
                     files,
                     dom,
                     photoCount,
@@ -520,7 +521,7 @@ export function createVintedExtension(
                     expectedText({ ...args, price }),
                   );
                   options.onProgress?.(
-                    `Teilsitzung: ${created[0]} – live reparierbar oder mit --resume fortsetzbar`,
+                    `Teilsitzung: ${createdDir} – live reparierbar oder mit --resume fortsetzbar`,
                   );
                 } catch {
                   // Do not mask the original create error if resume metadata is incomplete.
@@ -575,9 +576,11 @@ export function createVintedExtension(
           grid.id = photos.grid(file);
           delete grid.path;
         }
+        const overview = files[0];
+        if (!overview) throw new Error("Übersichtsfoto fehlt");
         state = {
           kind: "awaiting_measurements",
-          measurement: { overview: files[0], analysis, dir },
+          measurement: { overview, analysis, dir },
         };
       } else {
         state = { kind: "editable" };

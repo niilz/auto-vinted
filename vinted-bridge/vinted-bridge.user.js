@@ -1,11 +1,15 @@
 // ==UserScript==
 // @name         Vinted Draft Local Bridge
 // @namespace    https://local.auto-vinted
-// @version      1.0.0
+// @version      1.1.0
 // @description  Autonomously executes local vinted-draft DOM commands (photos, text, category & dropdown clicks) on /items/new. Never publishes.
 // @match        https://www.vinted.de/items/new*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_registerMenuCommand
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @inject-into  content
 // @noframes
 // @connect      127.0.0.1
 // @connect      localhost
@@ -15,7 +19,11 @@
   "use strict";
 
   const DEFAULT_BRIDGE_URL = "http://127.0.0.1:4720";
-  // Never store this in page storage or in the panel DOM. Pair only the chosen tab.
+  // Only Violentmonkey stores this secret. Never put it in page storage or the DOM.
+  const TOKEN_KEY = "bridgeToken";
+  function validToken(value) {
+    return typeof value === "string" && /^[0-9a-f]{64}$/i.test(value);
+  }
   let sessionToken = null;
   let tabId;
   const PANEL_ID = "vinted-draft-bridge-panel";
@@ -41,7 +49,12 @@
 
   function bridgeRequest(method, path, bodyObj) {
     const baseUrl = DEFAULT_BRIDGE_URL;
-    if (!sessionToken || !onDraftPage())
+    // A different tab may have revoked or replaced the stored credential.
+    if (
+      !sessionToken ||
+      sessionToken !== GM_getValue(TOKEN_KEY, null) ||
+      !onDraftPage()
+    )
       return Promise.reject(new Error("Bitte im Violentmonkey-Menü koppeln."));
     return new Promise((resolve, reject) => {
       GM_xmlhttpRequest({
@@ -803,11 +816,17 @@
 
   function startAutonomousLoop(setStatus, setDotColor) {
     let timer = null;
+    let connected = false;
 
     async function tick() {
       let nextDelay = POLL_ACTIVE_MS;
       try {
+        const token = sessionToken;
         const job = await bridgeRequest("GET", "/commands/next");
+        if (token !== sessionToken || token !== GM_getValue(TOKEN_KEY, null))
+          throw new Error("Kopplung geändert.");
+        if (!connected) setStatus("Verbunden – warte auf Auftrag.");
+        connected = true;
         setDotColor("#10b981");
         if (job && job.id && job.command) {
           setStatus(
@@ -833,6 +852,7 @@
           }
         }
       } catch (error) {
+        connected = false;
         setStatus(`Verbindung fehlgeschlagen: ${error.message}`);
         setDotColor("#64748b");
         nextDelay = POLL_OFFLINE_MS;
@@ -901,12 +921,8 @@
   }
   function mountPanel() {
     if (!onDraftPage() || document.getElementById(PANEL_ID)) return;
-    GM_registerMenuCommand("Entwurfs-Bridge koppeln", () => {
-      const token = window
-        .prompt("Lokalen Sitzungsschlüssel aus bridge.token einfügen")
-        ?.trim();
-      sessionToken = /^[0-9a-f]{64}$/.test(token ?? "") ? token : null;
-    });
+    const stored = GM_getValue(TOKEN_KEY, null);
+    if (validToken(stored)) sessionToken = stored;
 
     const panel = document.createElement("div");
     panel.id = PANEL_ID;
@@ -932,7 +948,7 @@
           <span id="vd-dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#64748b;"></span>
           <span>vinted-draft Auto-Bridge</span>
         </span>
-        <span style="font-size:10px;color:#94a3b8;">v1.0 · nur ausfüllen</span>
+        <span style="font-size:10px;color:#94a3b8;">v1.1 · nur ausfüllen</span>
       </div>
       <div id="vd-status" style="color:#cbd5e1;font-size:11px;line-height:1.35;word-break:break-word;">Verbinde automatisch mit 127.0.0.1:4720…</div>
     `;
@@ -941,6 +957,28 @@
     const statusEl = panel.querySelector("#vd-status");
     const dotEl = panel.querySelector("#vd-dot");
 
+    GM_registerMenuCommand("Entwurfs-Bridge koppeln", () => {
+      const token = window
+        .prompt(
+          "Schlüssel aus bridge.token einfügen und in Violentmonkey speichern",
+        )
+        ?.trim();
+      if (token === undefined) return;
+      if (!validToken(token)) {
+        statusEl.textContent =
+          "Ungültiger Schlüssel: 64 Hex-Zeichen erwartet. Kopplung unverändert.";
+        return;
+      }
+      GM_setValue(TOKEN_KEY, token);
+      sessionToken = token;
+      statusEl.textContent = "Schlüssel gespeichert.";
+    });
+    GM_registerMenuCommand("Bridge entkoppeln", () => {
+      sessionToken = null;
+      GM_deleteValue(TOKEN_KEY);
+      dotEl.style.background = "#64748b";
+      statusEl.textContent = "Bridge entkoppelt.";
+    });
     watchPortals((msg) => {
       statusEl.textContent = msg;
     });

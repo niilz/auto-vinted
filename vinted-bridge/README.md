@@ -1,10 +1,20 @@
 # Firefox-Bridge (nur Entwurfsformular)
 
-1. `./scripts/setup.sh` und `./scripts/start-bridge.sh` im Devcontainer ausführen. In VS Code den Port **4720 privat auf 127.0.0.1:4720** weiterleiten. Kein öffentliches Port-Mapping verwenden.
-2. In Firefox das aktuelle `vinted-bridge.user.js` in Violentmonkey installieren bzw. die alte Version ersetzen. Genau einen leeren Tab mit `https://www.vinted.de/items/new` öffnen.
-3. Die beim Start genannte Datei `~/.local/state/auto-vinted/bridge.token` im Container lokal öffnen. Den Inhalt nur über das **Violentmonkey-Menü → Entwurfs-Bridge koppeln** im gewünschten Tab einfügen, niemals im Chat oder in Vinted. Die Zwischenablage anschließend leeren. Der Schlüssel bleibt im Userscript nur im Speicher. Bei jedem Bridge-Neustart ändert er sich.
-4. Agent starten, in Firefox prüfen und selbst speichern. Für einen neuen Tab die Bridge neu starten und erneut koppeln. `Ctrl+C` beendet die Bridge.
+## Optional: nur einmal koppeln
 
-Rust-CLI und Bridge müssen mit demselben Benutzer laufen. HTTP dient nur dem lokalen Transport; die Modellaufrufe benötigen weiterhin Internetzugriff. Die Bridge akzeptiert ausschließlich Loopback-Adressen, den lokalen Sitzungsschlüssel und den Bridge-Marker. Niemals Schlüssel, echte Fotos oder DOM-Snapshots einchecken.
+Vor dem ersten Start im Devcontainer einmal `openssl rand -hex 32` ausführen. Die Ausgabe als `VINTED_BRIDGE_TOKEN=<Ausgabe>` in `vinted-draft/.env` eintragen (ohne spitze Klammern). Datei mit `chmod 600 vinted-draft/.env` schützen. Eine gleichnamige Prozessvariable hat Vorrang. Genau 64 Hex-Zeichen sind erforderlich; leere oder ungültige Werte verhindern den Start.
+
+Ohne Variable erzeugt die Bridge wie bisher bei jedem Start einen neuen Schlüssel. Dann Schritt 3 nach jedem Neustart wiederholen.
+
+## Start und Kopplung
+
+1. `./scripts/setup.sh` und `./scripts/start-bridge.sh` im Devcontainer ausführen. Mit der Devcontainer-CLI das Docker-Portmapping **`127.0.0.1:4720:4720`** verwenden. Bei `docker ps` muss `127.0.0.1:4720->4720/tcp` stehen, nicht `0.0.0.0:4720->4720/tcp`. Kein Host-Netzwerk verwenden.
+2. In Firefox das aktuelle `vinted-bridge.user.js` in Violentmonkey installieren bzw. die alte Version ersetzen. Genau einen leeren Tab mit `https://www.vinted.de/items/new` öffnen.
+3. Die beim Start genannte Datei `~/.local/state/auto-vinted/bridge.token` im Container lokal öffnen. Den Inhalt nur über das **Violentmonkey-Menü → Entwurfs-Bridge koppeln** im gewünschten Tab einfügen, niemals im Chat oder in Vinted. Die Zwischenablage anschließend leeren. Violentmonkey speichert den Schlüssel dauerhaft im Userscript-Speicher. Bei unverändertem Schlüssel verbinden sich neue Formulartabs automatisch.
+4. Agent starten, in Firefox prüfen und selbst speichern. Für einen neuen Artikel den alten Tab **nach der manuellen Prüfung und Speicherung schließen**, die Bridge mit `Ctrl+C` stoppen und neu starten. Der erste verbundene Tab bleibt bis zum Neustart gebunden.
+
+**Bridge entkoppeln** entfernt den gespeicherten Schlüssel aus Violentmonkey, sperrt ihn aber nicht serverseitig. Zum Widerrufen die Bridge stoppen, den konfigurierten Schlüssel ersetzen oder entfernen, die Bridge neu starten und neu koppeln.
+
+Rust-CLI und Bridge müssen mit demselben Benutzer laufen. HTTP dient nur dem lokalen Transport; die Modellaufrufe benötigen weiterhin Internetzugriff. Docker leitet an die Container-Netzwerkkarte weiter, nicht an das Container-Loopback. Deshalb lauscht der Server in erkannten Docker-Devcontainern (`/.dockerenv` und `/usr/local/etc/vscode-dev-containers`) auf `0.0.0.0:4720`, sonst nur auf Loopback. Für reines Loopback auch im Container `BRIDGE_ADDR=127.0.0.1:4720 ./scripts/start-bridge.sh` verwenden. Der Rust-Client und Firefox nutzen stets Loopback. Ohne Schlüssel ist `HTTP 403` unter `http://127.0.0.1:4720/health` das erwartete Ergebnis. Niemals Schlüssel, echte Fotos oder DOM-Snapshots einchecken.
 
 Tests: `node --test vinted-bridge/*.test.js` und `cargo test --manifest-path vinted-draft/Cargo.toml --test bridge`.

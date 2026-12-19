@@ -7,8 +7,10 @@ sequenceDiagram
     participant Bridge as Lokale Bridge
     participant Firefox as Firefox / Userscript
 
-    User->>Bridge: start-bridge.sh (neuer Sitzungsschlüssel)
-    User->>Firefox: Leeren Tab über Violentmonkey koppeln
+    User->>Bridge: start-bridge.sh (konfigurierter oder neuer Schlüssel)
+    opt Kein passender Schlüssel in Violentmonkey gespeichert
+        User->>Firefox: Leeren Tab über Violentmonkey koppeln
+    end
     Firefox->>Bridge: Authentifizierte Abfrage mit Tab-ID
     User->>Agent: Fotos freigeben, optional Preis
     Agent->>Rust: bridge-exec inspect

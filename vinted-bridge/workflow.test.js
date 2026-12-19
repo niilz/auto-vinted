@@ -85,6 +85,7 @@ test(
         files = [];
         items = { add: (file) => this.files.push(file) };
       },
+      GM_getValue: () => token,
       GM_xmlhttpRequest: async (req) => {
         try {
           const response = await fetch(req.url, {

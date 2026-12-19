@@ -64,7 +64,7 @@ pub(super) struct BridgeArgs {
     pub debug_snapshots: bool,
     #[arg(long = "plan")]
     pub plan_path: Option<PathBuf>,
-    #[arg(long,default_value=DEFAULT_BRIDGE_ADDR)]
+    #[arg(long, default_value = default_listener_addr())]
     pub addr: String,
     #[arg(long, default_value = "../tmp/vinted-dom")]
     pub out_dir: PathBuf,

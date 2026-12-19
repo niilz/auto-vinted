@@ -413,7 +413,7 @@ impl BridgeServer {
             respond_json(req, 429, &json!({"error":"busy"}));
             return;
         };
-        respond_json(req, 202, &json!({"id": id, "status": "pending"}));
+        respond_json(req, 202, &json!({"id": id, "status": "queued"}));
     }
 
     fn handle_pop_command(&self, req: Request) {
@@ -485,9 +485,15 @@ impl BridgeClient {
     }
 
     pub fn exec(&self, cmd: &BrowserCommand, timeout: Duration) -> Result<CommandOutcome, Error> {
+        const SERVER_TTL_GRACE: Duration = Duration::from_secs(2);
         validate_command(cmd)?;
         let payload = serde_json::to_string(cmd)?;
-        let (status, body) = self.request("POST", "/commands", Some(&payload), timeout)?;
+        // Start the client clock before enqueueing and grant the server a small
+        // TTL grace window so the client reports `bridge.timeout` instead of
+        // racing into an HTTP 404 after server-side expiry.
+        let started = Instant::now();
+        let server_ttl = timeout.saturating_add(SERVER_TTL_GRACE);
+        let (status, body) = self.request("POST", "/commands", Some(&payload), server_ttl)?;
         if status != 202 {
             return Err(format!("Bridge lehnte Befehl ab (HTTP {status}): {body}").into());
         }
@@ -505,13 +511,13 @@ impl BridgeClient {
             BrowserCommand::PressKey { .. } => "press_key",
             BrowserCommand::AttachPhoto { .. } => "attach_photo",
         };
-        let started = Instant::now();
         eprintln!(
             "{}",
             json!({"event":"bridge.enqueued", "command_id":id,"op":op})
         );
         let deadline = started + timeout;
         let poll_path = format!("/commands/{id}");
+        let mut last_status = "queued".to_owned();
         while Instant::now() < deadline {
             let (poll_status, poll_body) = self.request("GET", &poll_path, None, timeout)?;
             if poll_status != 200 {
@@ -521,6 +527,9 @@ impl BridgeClient {
             }
             {
                 let val: Value = serde_json::from_str(&poll_body)?;
+                if let Some(state) = val["status"].as_str() {
+                    last_status = state.to_owned();
+                }
                 if val["status"] == "done" {
                     let outcome: CommandOutcome = serde_json::from_value(val["result"].clone())?;
                     if outcome.id != id {
@@ -543,7 +552,7 @@ impl BridgeClient {
         }
         eprintln!(
             "{}",
-            json!({"event":"bridge.timeout","command_id":id,"op":op,"elapsed_ms":started.elapsed().as_millis()})
+            json!({"event":"bridge.timeout","command_id":id,"op":op,"status":last_status,"elapsed_ms":started.elapsed().as_millis()})
         );
         Err(
             "Zeitüberschreitung beim Warten auf Firefox-Userscript (ist https://www.vinted.de/items/new geöffnet?)"

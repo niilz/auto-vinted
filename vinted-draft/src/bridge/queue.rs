@@ -119,8 +119,14 @@ impl CommandQueue {
         {
             return Some(json!({"id":id,"status":"done","result":done}));
         }
-        (id == self.sequence && self.deadline.is_some())
-            .then(|| json!({"id":id,"status":"pending"}))
+        (id == self.sequence && self.deadline.is_some()).then(|| {
+            let status = if self.pending.is_some() {
+                "queued"
+            } else {
+                "in_flight"
+            };
+            json!({"id": id, "status": status})
+        })
     }
 }
 

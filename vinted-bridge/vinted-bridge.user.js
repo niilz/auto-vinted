@@ -555,6 +555,12 @@
     } else if (cleanText(expected) === cleanText(current)) return;
     throw new Error("Eingabe wurde nicht bestätigt");
   }
+  function controlMatches(el, expected) {
+    if (!el) return false;
+    if (el.tagName === "SELECT")
+      return el.value === selectOption(el.options, expected);
+    return cleanText(el.value) === cleanText(expected);
+  }
   function setReactInputValue(el, value) {
     if (
       !onDraftPage() ||
@@ -587,7 +593,7 @@
     el.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
-  function findTextInput(target) {
+  function findTextInput(target, allowLabel = false) {
     if (/^vd-\d+$/.test(target)) return resolveHandle(target);
     const byTestId = document.querySelector(
       `[data-testid="${CSS.escape(target)}"]`,
@@ -600,6 +606,7 @@
       return byId;
     }
 
+    if (!allowLabel) return null;
     const needle = target.toLowerCase();
     const candidates = Array.from(
       document.querySelectorAll("input, textarea"),
@@ -843,7 +850,7 @@
         const fields = plan.actions
           .filter((action) => action.kind === "text")
           .map((action) => {
-            const el = findTextInput(action.label);
+            const el = findTextInput(action.label, true);
             if (!el)
               throw new Error(`Textfeld nicht gefunden: ${action.label}`);
             return { el, action };
@@ -873,14 +880,12 @@
           setReactInputValue(el, cmd.value);
           if (["title--input", "description--input"].includes(cmd.target))
             el.blur?.();
-          await waitForForm(() => {
-            const current = findTextInput(cmd.target);
-            return (
-              current &&
-              (current.tagName === "SELECT" ||
-                cleanText(current.value) === cleanText(cmd.value))
-            );
-          });
+          const retained = await waitForForm(() =>
+            controlMatches(findTextInput(cmd.target), cmd.value),
+          );
+          // Vinted normalizes decimal measurements; the Rust adapter compares their numeric value.
+          if (!retained && !cmd.target.startsWith("measurement-"))
+            throw new Error("Eingabe nicht bestätigt");
         }
         if (["title--input", "description--input"].includes(cmd.target)) {
           const actual = findTextInput(cmd.target);

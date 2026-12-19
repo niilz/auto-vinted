@@ -119,6 +119,23 @@ impl DomSnapshot {
     }
 }
 
+#[test]
+fn diagnostic_fields_never_log_free_form_targets() {
+    for (target, expected) in [
+        ("price-input--input", Some("price")),
+        ("private-text", None),
+    ] {
+        assert_eq!(
+            BrowserCommand::SetText {
+                target: target.into(),
+                value: "private".into()
+            }
+            .diagnostic_field(),
+            expected
+        );
+    }
+}
+
 /// Remote DOM operation executed by the Violentmonkey userscript in Firefox.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -145,6 +162,21 @@ pub enum BrowserCommand {
         filename: String,
         jpeg_base64: String,
     },
+}
+
+impl BrowserCommand {
+    // Dynamic targets may contain private text. Only report stable field names.
+    fn diagnostic_field(&self) -> Option<&'static str> {
+        let Self::SetText { target, .. } = self else {
+            return None;
+        };
+        match target.as_str() {
+            "price-input--input" => Some("price"),
+            "title--input" => Some("title"),
+            "description--input" => Some("description"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -496,7 +528,7 @@ impl BridgeClient {
                     }
                     eprintln!(
                         "{}",
-                        json!({"event":"bridge.completed", "command_id":id,"op":op,"ok":outcome.ok,"elapsed_ms":started.elapsed().as_millis()})
+                        json!({"event":"bridge.completed", "command_id":id,"op":op,"field":cmd.diagnostic_field(),"ok":outcome.ok,"elapsed_ms":started.elapsed().as_millis()})
                     );
                     if let Some(snapshot) = &outcome.snapshot {
                         if !snapshot.is_draft_page() {

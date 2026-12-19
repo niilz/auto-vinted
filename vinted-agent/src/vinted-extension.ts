@@ -42,11 +42,30 @@ export interface VintedExtensionOptions {
   onProgress?: (message: string) => void;
 }
 
-function formatStderrProgress(line: string): string | undefined {
+export function formatStderrProgress(line: string): string | undefined {
   const trimmed = line.trim();
   if (!trimmed) return undefined;
   if (trimmed.startsWith("workflow:")) {
     return trimmed.slice("workflow:".length).trim();
+  }
+  if (!trimmed.startsWith("{")) return;
+  try {
+    const event = JSON.parse(trimmed);
+    if (!Number.isSafeInteger(event.command_id)) return;
+    if (event.event === "bridge.timeout")
+      return `⚠️ #${event.command_id} Firefox: Zeitlimit überschritten`;
+    if (event.event !== "bridge.completed") return;
+    const label = new Map([
+      ["price", "Preis"],
+      ["description", "Beschreibung"],
+      ["title", "Titel"],
+    ]).get(event.field);
+    if (event.ok === false)
+      return `⚠️ #${event.command_id} ${label ?? "Formularaktion"}: nicht bestätigt`;
+    if (label && event.ok === true)
+      return `✅ #${event.command_id} ${label}: bestätigt`;
+  } catch {
+    /* Unstructured process output is not suitable for the user interface. */
   }
   return undefined;
 }

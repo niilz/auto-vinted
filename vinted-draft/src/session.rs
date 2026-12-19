@@ -18,12 +18,61 @@ pub enum DraftState {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
+    #[error("Bestätigter Schritt darf nicht wiederholt werden: {0}")]
+    Replay(&'static str),
     #[error("Ungültiger Entwurfsübergang: {0:?} → {1:?}")]
     Transition(DraftState, DraftState),
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepStatus {
+    Running,
+    Verified,
+    NeedsReview,
+    Blocked,
+    Skipped,
+    Failed,
+}
+
+/// Separate from the phase: a command interrupted while Running must be inspected,
+/// never blindly replayed. Persist only stable step names and states, not DOM content.
+pub struct Steps {
+    dir: Option<PathBuf>,
+    pub(crate) states: std::collections::BTreeMap<String, StepStatus>,
+}
+impl Steps {
+    pub fn new(session: Option<&DraftSession>) -> Self {
+        Self {
+            dir: session.map(|s| s.dir.clone()),
+            states: Default::default(),
+        }
+    }
+    pub fn mark(&mut self, step: &'static str, status: StepStatus) -> Result<(), SessionError> {
+        if self.states.get(step) == Some(&StepStatus::Verified) && status == StepStatus::Running {
+            return Err(SessionError::Replay(step));
+        }
+        self.states.insert(step.into(), status);
+        if let Some(dir) = &self.dir {
+            let file = tempfile::NamedTempFile::new_in(dir)?;
+            serde_json::to_writer(&file, &self.states)?;
+            file.persist(dir.join("steps.json")).map_err(|e| e.error)?;
+        }
+        let progress = match status {
+            StepStatus::Running => "läuft",
+            StepStatus::Verified => "bestätigt",
+            StepStatus::NeedsReview => "bitte prüfen",
+            StepStatus::Blocked => "blockiert",
+            StepStatus::Failed => "fehlgeschlagen",
+            StepStatus::Skipped => "übersprungen",
+        };
+        eprintln!("workflow: {step}: {progress}");
+        Ok(())
+    }
 }
 
 pub struct DraftSession {

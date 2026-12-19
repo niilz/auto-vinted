@@ -1,6 +1,6 @@
 //! End-to-end local Vinted draft workflow orchestrating verified photo upload,
 //! dynamic Jev category traversal, material-label matching, attributes, dynamic
-//! measurement inputs, package size, and optional draft saving (never publishing).
+//! measurement inputs and package size. Only the human saves or publishes.
 
 use crate::analysis::MODEL;
 use crate::attributes::{
@@ -33,7 +33,7 @@ use std::{
 };
 use typesafe::{Choice, Noul, Questions, json};
 
-use crate::session::{DraftSession, DraftState};
+use crate::session::{DraftSession, DraftState, StepStatus, Steps};
 use crate::usage::SendOnce;
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -197,6 +197,8 @@ pub struct PendingMeasurements {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DraftWorkflowReport {
     pub state: DraftState,
+    #[serde(default)]
+    pub steps: BTreeMap<String, StepStatus>,
     pub session_dir: Option<PathBuf>,
     pub photos_uploaded: usize,
     pub text_fields_filled: Vec<String>,
@@ -541,7 +543,23 @@ where
     {
         check_empty_form(&bridge.inspect("workflow-text-start")?)?;
     }
-    let photos_uploaded = upload_photos_to_bridge(bridge, &request.photos)?;
+    let mut steps = Steps::new(session.as_deref());
+    steps.mark("Fotos", StepStatus::Running)?;
+    let photos_uploaded = match upload_photos_to_bridge(bridge, &request.photos) {
+        Ok(count) => count,
+        Err(err) => {
+            steps.mark("Fotos", StepStatus::Failed)?;
+            return Err(err);
+        }
+    };
+    steps.mark(
+        "Fotos",
+        if photos_uploaded > 0 {
+            StepStatus::Verified
+        } else {
+            StepStatus::Skipped
+        },
+    )?;
     if let Some(run) = session.as_deref_mut() {
         run.advance(DraftState::Filling)?;
     }
@@ -560,7 +578,9 @@ where
         (PRICE_TESTID, "Preis", request.price.as_deref()),
     ] {
         if let Some(text) = val {
-            let _ = bridge.set_text(testid, text)?;
+            steps.mark(label, StepStatus::Running)?;
+            bridge.set_text(testid, text)?;
+            steps.mark(label, StepStatus::Verified)?;
             text_fields_filled.push(label.to_owned());
         }
     }
@@ -575,7 +595,9 @@ where
             },
             ..CategoryTreeConfig::default()
         };
+        steps.mark("Kategorie", StepStatus::Running)?;
         let cat = select_category_tree(&mut adapter, chooser, &cfg)?;
+        steps.mark("Kategorie", StepStatus::Verified)?;
         warnings.extend(cat.warnings.clone());
         Some(cat)
     } else {
@@ -708,6 +730,7 @@ where
     Ok(DraftWorkflowReport {
         session_dir: session.map(|s| s.dir().to_owned()),
         state,
+        steps: steps.states,
         photos_uploaded,
         text_fields_filled,
         category,

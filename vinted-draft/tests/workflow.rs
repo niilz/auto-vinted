@@ -46,6 +46,9 @@ impl WorkflowBridge for FakeWorkflowBridge {
 
     fn set_text(&mut self, target: &str, value: &str) -> Result<DomSnapshot, Error> {
         self.actions.push(format!("text:{target}={value}"));
+        if target == "price-input--input" {
+            return Err("Preis nicht bestätigt".into());
+        }
         self.states
             .front()
             .cloned()
@@ -162,6 +165,48 @@ fn rejects_occupied_fields_wrong_pages_and_unexpected_thumbnail_changes() {
         ),
     ]);
     assert!(upload_photos_to_bridge(&mut bridge, &[PathBuf::from("other.jpg")]).is_err());
+}
+
+#[test]
+fn rejected_price_does_not_block_independent_steps_but_navigation_does() {
+    type NoMatFn = fn(
+        &[vinted_draft::materials::MaterialOption],
+    ) -> Result<vinted_draft::materials::MaterialAnalysis, Error>;
+    let dom = snap_with_buttons(
+        "https://www.vinted.de/items/new",
+        json!([{"data_testid":"2-package-size--cell","label":"MittelFür Artikel"}]),
+    );
+    for navigated in [true, false] {
+        let mut recovery = dom.clone();
+        if navigated {
+            recovery.url = "https://www.vinted.de/member/123".into();
+        }
+        let mut bridge =
+            FakeWorkflowBridge::new(vec![dom.clone(), recovery, dom.clone(), dom.clone()]);
+        let report = run_draft_workflow::<NoMatFn>(
+            &mut bridge,
+            Default::default(),
+            None,
+            &DraftWorkflowRequest {
+                price: Some("18,00".into()),
+                package_size: Some("Mittel".into()),
+                ..Default::default()
+            },
+        );
+        if navigated {
+            assert!(report.is_err());
+            assert_eq!(bridge.actions.len(), 1);
+            continue;
+        }
+        let report = report.unwrap();
+        assert_eq!(
+            report.steps["Preis"],
+            vinted_draft::session::StepStatus::NeedsReview
+        );
+        assert!(report.text_fields_filled.is_empty());
+        assert_eq!(report.package_size.as_deref(), Some("Mittel"));
+        assert_eq!(bridge.actions.len(), 2);
+    }
 }
 
 #[test]

@@ -39,6 +39,8 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorkflowError {
+    #[error("Bridge unterbrochen oder Formular nicht mehr sicher bedienbar")]
+    Interrupted,
     #[error("Kein neues Vinted-Formular geöffnet")]
     WrongPage,
     #[error("Vinted-Formular ist nicht leer. Bitte vorhandene Eingaben prüfen.")]
@@ -229,6 +231,45 @@ pub trait WorkflowBridge {
 
 mod browser;
 pub use browser::{BridgeAdapter, LiveWorkflowBridge};
+
+impl Steps {
+    /// A rejected local edit must not cancel unrelated fields. Transport and
+    /// page failures, however, invalidate the authority to keep editing.
+    fn attempt<T>(
+        &mut self,
+        bridge: &mut dyn WorkflowBridge,
+        label: &'static str,
+        action: impl FnOnce(&mut dyn WorkflowBridge) -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
+        self.mark(label, StepStatus::Running)?;
+        match action(bridge) {
+            Ok(value) => {
+                self.mark(label, StepStatus::Verified)?;
+                Ok(Some(value))
+            }
+            Err(err) => {
+                self.mark(label, StepStatus::Failed)?;
+                if err.is::<WorkflowError>() {
+                    return Err(err);
+                }
+                let mut dom = bridge.inspect("workflow-reconcile")?;
+                if !dom.is_draft_page() {
+                    return Err(WorkflowError::WrongPage.into());
+                }
+                ensure_no_vinted_error(&dom)?;
+                if !dom.overlays.is_empty() {
+                    dom = bridge.press_key("Escape")?;
+                    if !dom.is_draft_page() || !dom.overlays.is_empty() {
+                        return Err(WorkflowError::Interrupted.into());
+                    }
+                    ensure_no_vinted_error(&dom)?;
+                }
+                self.mark(label, StepStatus::NeedsReview)?;
+                Ok(None)
+            }
+        }
+    }
+}
 
 pub fn check_empty_form(dom: &DomSnapshot) -> Result<(), Error> {
     ensure_no_vinted_error(dom)?;
@@ -577,16 +618,17 @@ where
         ),
         (PRICE_TESTID, "Preis", request.price.as_deref()),
     ] {
-        if let Some(text) = val {
-            steps.mark(label, StepStatus::Running)?;
-            bridge.set_text(testid, text)?;
-            steps.mark(label, StepStatus::Verified)?;
+        if let Some(text) = val
+            && steps
+                .attempt(bridge, label, |b| b.set_text(testid, text))?
+                .is_some()
+        {
             text_fields_filled.push(label.to_owned());
         }
     }
 
+    let needs_category = hooks.category_chooser.is_some();
     let category = if let Some(chooser) = hooks.category_chooser {
-        let mut adapter = BridgeAdapter(bridge);
         let cfg = CategoryTreeConfig {
             root_category: if request.root_category.is_empty() {
                 "Herren".into()
@@ -595,35 +637,56 @@ where
             },
             ..CategoryTreeConfig::default()
         };
-        steps.mark("Kategorie", StepStatus::Running)?;
-        let cat = select_category_tree(&mut adapter, chooser, &cfg)?;
-        steps.mark("Kategorie", StepStatus::Verified)?;
-        warnings.extend(cat.warnings.clone());
-        Some(cat)
+        let selected = steps.attempt(bridge, "Kategorie", |b| {
+            let cat = select_category_tree(&mut BridgeAdapter(b), chooser, &cfg)?;
+            if !cat.leaf_confirmed {
+                return Err("Kategorie nicht bestätigt".into());
+            }
+            Ok(cat)
+        })?;
+        if let Some(cat) = &selected {
+            warnings.extend(cat.warnings.clone());
+        }
+        selected
     } else {
         None
     };
 
-    let materials = if let Some(resolve) = material_resolver.as_mut() {
-        let mut adapter = BridgeAdapter(bridge);
-        let mat = apply_materials_to_bridge(&mut adapter, resolve)?;
-        warnings.extend(mat.analysis.warnings.clone());
-        Some(mat)
+    let category_ready = !needs_category || category.is_some();
+    if !category_ready {
+        for label in ["Material", "Attribute", "Maße"] {
+            steps.mark(label, StepStatus::Blocked)?;
+        }
+    }
+    let materials = if category_ready && let Some(resolve) = material_resolver.as_mut() {
+        let applied = steps.attempt(bridge, "Material", |b| {
+            apply_materials_to_bridge(&mut BridgeAdapter(b), resolve)
+        })?;
+        if let Some(mat) = &applied {
+            warnings.extend(mat.analysis.warnings.clone());
+            if mat.verified_labels.is_empty() {
+                steps.mark("Material", StepStatus::NeedsReview)?;
+            }
+        }
+        applied
     } else {
         None
     };
 
     let mut effective_brand = request.brand.clone();
     let mut effective_size = request.size.clone();
-    if let Some(resolver) = hooks.label_resolver
+    if category_ready
+        && let Some(resolver) = hooks.label_resolver
         && (effective_brand.is_none() || effective_size.is_none())
+        && let Some(detected) = steps.attempt(bridge, "Etikett", |b| {
+            let (brands, sizes) = collect_live_label_candidates(
+                b,
+                effective_brand.is_none(),
+                effective_size.is_none(),
+            )?;
+            resolver.resolve_labels(&brands, &sizes)
+        })?
     {
-        let (brand_candidates, size_options) = collect_live_label_candidates(
-            bridge,
-            effective_brand.is_none(),
-            effective_size.is_none(),
-        )?;
-        let detected = resolver.resolve_labels(&brand_candidates, &size_options)?;
         warnings.extend(detected.warnings);
         if effective_brand.is_none() {
             effective_brand = detected.brand.map(|m| m.label);
@@ -633,26 +696,30 @@ where
         }
     }
 
-    let attributes = if hooks.color_chooser.is_some()
-        || hooks.condition_chooser.is_some()
-        || effective_brand.is_some()
-        || effective_size.is_some()
-        || request.condition.is_some()
+    let attributes = if category_ready
+        && (hooks.color_chooser.is_some()
+            || hooks.condition_chooser.is_some()
+            || effective_brand.is_some()
+            || effective_size.is_some()
+            || request.condition.is_some())
     {
-        let mut adapter = BridgeAdapter(bridge);
-        let attr = apply_attributes_to_bridge(
-            &mut adapter,
-            hooks.color_chooser,
-            hooks.condition_chooser,
-            &AttributeRequest {
-                brand: effective_brand,
-                size: effective_size,
-                condition: request.condition.clone(),
-            },
-        )?;
-        warnings.extend(attr.warnings.clone());
-        warnings.extend(attr.skipped.clone());
-        Some(attr)
+        let applied = steps.attempt(bridge, "Attribute", |b| {
+            apply_attributes_to_bridge(
+                &mut BridgeAdapter(b),
+                hooks.color_chooser,
+                hooks.condition_chooser,
+                &AttributeRequest {
+                    brand: effective_brand,
+                    size: effective_size,
+                    condition: request.condition.clone(),
+                },
+            )
+        })?;
+        if let Some(attr) = &applied {
+            warnings.extend(attr.warnings.clone());
+            warnings.extend(attr.skipped.clone());
+        }
+        applied
     } else {
         None
     };
@@ -663,7 +730,9 @@ where
     // outer Vision agent (`agy`, `Hermes`) can read coordinates and apply them.
     let mut resolved_measurements = request.measurements.clone();
     let mut pending_measurements = None;
-    if let Some(provider) = hooks.measurement_provider {
+    if !category_ready {
+        resolved_measurements.clear();
+    } else if let Some(provider) = hooks.measurement_provider {
         let dom_now = bridge.inspect("workflow-discover-measurements")?;
         ensure_no_vinted_error(&dom_now)?;
         let required = extract_measurement_fields(&dom_now);
@@ -701,22 +770,41 @@ where
     }
 
     let measurements = if !resolved_measurements.is_empty() {
-        let mut adapter = BridgeAdapter(bridge);
-        let meas = apply_measurements_to_bridge(&mut adapter, &resolved_measurements)?;
-        warnings.extend(meas.warnings.clone());
-        Some(meas)
+        let applied = steps.attempt(bridge, "Maße", |b| {
+            apply_measurements_to_bridge(&mut BridgeAdapter(b), &resolved_measurements)
+        })?;
+        if let Some(meas) = &applied {
+            warnings.extend(meas.warnings.clone());
+            if !meas.missing.is_empty() {
+                steps.mark("Maße", StepStatus::NeedsReview)?;
+            }
+        }
+        applied
     } else {
         None
     };
 
     let package_size = if let Some(pkg) = &request.package_size {
-        Some(select_package_size_on_bridge(bridge, pkg)?)
+        steps.attempt(bridge, "Paketgröße", |b| {
+            select_package_size_on_bridge(b, pkg)
+        })?
     } else if let Some(chooser) = hooks.package_size_chooser {
-        select_package_size_with_chooser(bridge, chooser, &mut warnings)?
+        steps.attempt(bridge, "Paketgröße", |b| {
+            select_package_size_with_chooser(b, chooser, &mut warnings)?
+                .ok_or_else(|| "Keine Auswahl".into())
+        })?
     } else {
         None
     };
 
+    if pending_measurements.is_some() {
+        steps.mark("Maße", StepStatus::Blocked)?;
+    }
+    for (field, status) in &steps.states {
+        if matches!(status, StepStatus::NeedsReview | StepStatus::Blocked) {
+            warnings.push(format!("{field}: noch nicht bestätigt"));
+        }
+    }
     let state = if pending_measurements.is_some()
         || measurements.as_ref().is_some_and(|m| !m.missing.is_empty())
     {

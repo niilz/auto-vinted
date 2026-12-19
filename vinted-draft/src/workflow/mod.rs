@@ -532,11 +532,33 @@ fn close_open_modal(bridge: &mut dyn WorkflowBridge) {
     let _ = bridge.press_key("Escape");
 }
 
+fn find_button_target(dom: &DomSnapshot, label: &str) -> Option<String> {
+    let needle = label.trim().to_lowercase();
+    dom.buttons.iter().find_map(|b| {
+        let text = b["label"].as_str()?.trim().to_lowercase();
+        if text != needle {
+            return None;
+        }
+        b["data_testid"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .or_else(|| b["id"].as_str().filter(|s| !s.is_empty()))
+            .or_else(|| b["handle"].as_str().filter(|s| !s.is_empty()))
+            .map(str::to_owned)
+    })
+}
+
 /// Best-effort open/read/close of Vinted's "Ratgeber zum Ausmessen" modal so
 /// external measurement providers receive category-specific instructions and
 /// diagram URLs without breaking categories that lack a guide link.
-fn fetch_measurement_guide(bridge: &mut dyn WorkflowBridge) -> Option<MeasurementGuide> {
-    let _ = bridge.try_click_text(MEASUREMENT_GUIDE_LINK_TEXT)?;
+fn fetch_measurement_guide(
+    bridge: &mut dyn WorkflowBridge,
+    dom: &DomSnapshot,
+) -> Option<MeasurementGuide> {
+    let opened = find_button_target(dom, MEASUREMENT_GUIDE_LINK_TEXT)
+        .and_then(|id| bridge.click_id(&id).ok())
+        .or_else(|| bridge.try_click_text(MEASUREMENT_GUIDE_LINK_TEXT));
+    opened?;
     let modal_dom = bridge.inspect("workflow-measurement-guide").ok()?;
     let guide = extract_measurement_guide(&modal_dom);
     close_open_modal(bridge);
@@ -786,7 +808,7 @@ where
         dom_now.ensure_no_vinted_error()?;
         let required = extract_measurement_fields(&dom_now);
         if !required.is_empty() {
-            let guide = fetch_measurement_guide(bridge);
+            let guide = fetch_measurement_guide(bridge, &dom_now);
             let provided = provider.measure_required_with_guide(&required, guide.as_ref())?;
             warnings.extend(provided.warnings);
             for (k, v) in provided.values_cm {
@@ -805,7 +827,7 @@ where
                 "workflow: 📏 Benötigte Maßfelder im DOM: {} → erzeuge Rust-Koordinatengitter",
                 names.join(", ")
             );
-            let guide = fetch_measurement_guide(bridge);
+            let guide = fetch_measurement_guide(bridge, &dom_now);
             let grid_images =
                 render_measurement_grids(&ctx.overview_photo, ctx.ruler_box, &ctx.grid_dir)?;
             pending_measurements = Some(PendingMeasurements {

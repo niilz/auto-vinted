@@ -73,6 +73,7 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
         BTreeMap::new()
     };
     measurements.extend(args.measure.into_iter().map(|m| (m.0, m.1)));
+    let drafts_dir = args.drafts_dir.unwrap_or_else(|| default_tmp_dir("drafts"));
     let mut parsed = CreateArgs {
         url: args.connection.url,
         timeout: Duration::from_secs(args.connection.timeout_secs),
@@ -99,7 +100,7 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
     let bridge_client = BridgeClient::new(parsed.url, SessionToken::load()?)?;
     let mut live_bridge = LiveWorkflowBridge::new(&bridge_client, parsed.timeout);
     check_empty_form(&live_bridge.inspect("preflight")?)?;
-    let mut session = DraftSession::create(Path::new("../tmp/drafts"))?;
+    let mut session = DraftSession::create(&drafts_dir)?;
     let raw_overview = parsed
         .overview_photo
         .clone()

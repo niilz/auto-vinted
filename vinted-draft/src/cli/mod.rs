@@ -121,6 +121,17 @@ fn run_measure(parsed: MeasureArgs) -> Result<(), Error> {
     Ok(())
 }
 
+pub(super) fn default_tmp_dir(sub: &str) -> PathBuf {
+    let base = if Path::new("vinted-draft/Cargo.toml").is_file() {
+        Path::new("tmp")
+    } else if Path::new("../vinted-draft/Cargo.toml").is_file() {
+        Path::new("../tmp")
+    } else {
+        Path::new("tmp")
+    };
+    base.join(sub)
+}
+
 fn run_bridge(parsed: BridgeArgs) -> Result<(), Error> {
     let plan: DraftPlan = match &parsed.plan_path {
         Some(path) => serde_json::from_str(&fs::read_to_string(path)?)?,
@@ -140,7 +151,9 @@ fn run_bridge(parsed: BridgeArgs) -> Result<(), Error> {
         debug_snapshots: parsed.debug_snapshots,
         addr: parsed.addr,
         plan,
-        out_dir: parsed.out_dir.clone(),
+        out_dir: parsed
+            .out_dir
+            .unwrap_or_else(|| default_tmp_dir("vinted-dom")),
     })?;
     eprintln!("bridge listening on http://{}", server.local_addr());
     if server.local_addr().ip().is_unspecified() {

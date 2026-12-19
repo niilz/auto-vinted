@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import type { Expected } from "./validation.js";
 import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
@@ -48,6 +49,7 @@ interface RecordData {
   photos: string[];
   refs: string;
   price?: string;
+  expected?: Expected;
 }
 export class DraftBinding {
   private data?: RecordData;
@@ -56,6 +58,23 @@ export class DraftBinding {
   runId: string = randomUUID();
   get price() {
     return this.data?.price;
+  }
+  get expected() {
+    return this.data?.expected;
+  }
+  steps(): Record<string, string> {
+    if (!this.dir) throw new Error("Keine aktive Sitzung");
+    return JSON.parse(
+      fs.readFileSync(path.join(this.dir, "steps.json"), "utf8"),
+    );
+  }
+  confirm(labels: string[]) {
+    if (!this.dir || !this.lock || !labels.length) return;
+    const steps = this.steps();
+    for (const name of labels) steps[name] = "verified";
+    const temp = path.join(this.dir, randomUUID());
+    fs.writeFileSync(temp, JSON.stringify(steps), { mode: 0o600, flag: "wx" });
+    fs.renameSync(temp, path.join(this.dir, "steps.json"));
   }
   constructor(private readonly root: string) {}
   private directory(name: string) {
@@ -89,6 +108,7 @@ export class DraftBinding {
     count: number,
     bridge: string,
     price?: string,
+    expected?: Expected,
   ) {
     if (
       this.data ||
@@ -105,6 +125,7 @@ export class DraftBinding {
       photos: files.map(identity),
       refs,
       price,
+      expected,
     };
     this.acquire(dir);
     fs.writeFileSync(path.join(dir, "resume.json"), JSON.stringify(data), {

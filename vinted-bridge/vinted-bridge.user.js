@@ -429,6 +429,11 @@
       buttons.push({
         photo_ref: photoRefs.get(el),
         label,
+        selected: testId?.endsWith("-package-size--cell")
+          ? ["aria-checked", "aria-selected", "aria-pressed"].some(
+              (attr) => el.getAttribute(attr) === "true",
+            ) || !!el.querySelector?.('input:checked,[aria-checked="true"]')
+          : undefined,
         context_testids: contextIds,
         id: el.getAttribute("id"),
         data_testid: testId,

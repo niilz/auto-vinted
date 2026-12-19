@@ -15,6 +15,7 @@ Fotos und Standortinformationen, Sitzungsdaten und Provider-Schlüssel, das ange
 
 ## Aufbewahrung und Protokolle
 
+- `resume.json` enthält Laufkennung, Dateikennungen, Referenzen auf Fotoelemente, Preis und Textprüfsummen. Nicht weitergeben. Die Bindung prüft die Kontinuität der Sitzung, nicht den Bildinhalt auf den Vinted-Servern. Eine Sperrdatei verhindert konkurrierende Wiederaufnahmen. Nur mit erneuter expliziter Fotofreigabe und derselben Bridge fortsetzen.
 - Originale bleiben unverändert. Zwischenbilder, Messgitter, Analysen und Status liegen unter `tmp/drafts/` und bleiben **bis zur manuellen Löschung** erhalten. Nur eigene, geschützte Verzeichnisse verwenden. Auch optionale SQLite-Dateien und Backups berücksichtigen.
 - Die Bridge speichert DOM-Snapshots nur bei `./scripts/start-bridge.sh --debug-snapshots`. Diese können Feldwerte und URLs enthalten. Debugging nur mit Testdaten. Die Standarddiagnose protokolliert technische Zähler, keine Bildbytes oder Sitzungsschlüssel. CLI-Berichte und Chatverläufe können Inhalte und Dateipfade enthalten.
 - Die Kopplungsdatei `~/.local/state/auto-vinted/bridge.token` wird auf Unix privat angelegt und bei jedem Neustart ersetzt. Violentmonkey speichert den Schlüssel dauerhaft im Userscript-Speicher, nicht im Seitenspeicher. Browserprofil und ggf. synchronisierte Sicherungen schützen. Bei Verdacht auf Weitergabe die Bridge sofort stoppen, den konfigurierten Schlüssel ersetzen oder entfernen und nach Neustart neu koppeln. Entkoppeln allein löscht nur die Browserkopie. OAuth-Daten und `.env` niemals teilen.

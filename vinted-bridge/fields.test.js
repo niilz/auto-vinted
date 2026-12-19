@@ -13,7 +13,7 @@ function context() {
   vm.runInNewContext(
     script.replace(
       "  function mountPanel()",
-      `Object.assign(globalThis,{executeCommand,handleFor,resolveHandle,selectOption,verifyText,writePrice,snapshotValue});\n  function mountPanel()`,
+      `Object.assign(globalThis,{executeCommand,handleFor,resolveHandle,selectOption,verifyText,writePrice,snapshotValue,waitForState});\n  function mountPanel()`,
     ),
     api,
   );
@@ -97,6 +97,32 @@ test("long multi-paragraph description survives inspection", () => {
   assert.throws(() =>
     verifyText("description--input", text, text.slice(0, 120)),
   );
+});
+test("bounded state wait tolerates transient values and never repeats a write", async () => {
+  const { waitForState } = context();
+  let reads = 0;
+  const sequence = ["old", "new", "old", "new", "new", "new"];
+  assert.ok(
+    await waitForState(
+      () => sequence[reads++] === "new",
+      8,
+      async () => {},
+    ),
+  );
+  assert.equal(reads, 6);
+  reads = 0;
+  assert.equal(
+    await waitForState(
+      () => {
+        reads++;
+        return false;
+      },
+      4,
+      async () => {},
+    ),
+    false,
+  );
+  assert.equal(reads, 4);
 });
 test("no browser commands after navigation", async () => {
   const api = context();

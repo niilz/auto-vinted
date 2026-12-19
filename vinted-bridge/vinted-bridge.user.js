@@ -29,8 +29,51 @@
   const PANEL_ID = "vinted-draft-bridge-panel";
   const POLL_ACTIVE_MS = 200;
   const POLL_OFFLINE_MS = 2000;
-  const SETTLE_AFTER_CLICK_MS = 450;
-  const SETTLE_AFTER_TEXT_MS = 150;
+  // Observe stable state instead of firing another click when React is slow.
+  // Poll as well: input.value assignments need not emit a DOM mutation.
+  async function waitForState(ready, limit = 24, delay = () => sleep(50)) {
+    let stable = 0;
+    for (let i = 0; i < limit; i++) {
+      await delay();
+      if (!onDraftPage()) throw new Error("Falsche Seite");
+      stable = ready() ? stable + 1 : 0;
+      if (stable >= 3) return true;
+    }
+    return false;
+  }
+  async function waitForForm(ready = () => true) {
+    let changed = false;
+    const observer =
+      typeof MutationObserver === "function"
+        ? new MutationObserver(() => {
+            changed = true;
+          })
+        : null;
+    observer?.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: [
+        "aria-expanded",
+        "aria-checked",
+        "aria-busy",
+        "disabled",
+      ],
+    });
+    try {
+      return await waitForState(() => {
+        const quiet = !changed;
+        changed = false;
+        return (
+          quiet &&
+          ready() &&
+          !document.querySelector?.('form [aria-busy="true"]')
+        );
+      });
+    } finally {
+      observer?.disconnect();
+    }
+  }
 
   const FORBIDDEN_TESTIDS = new Set([
     "upload-form-save-button",
@@ -458,7 +501,17 @@
     raw,
     lookup = () => findTextInput("price-input--input"),
     write = setReactInputValue,
-    settle = () => sleep(SETTLE_AFTER_TEXT_MS),
+    settle = () =>
+      waitForForm(() => {
+        const el = lookup();
+        if (!el) return false;
+        try {
+          verifyText("price-input--input", raw, el.value);
+          return true;
+        } catch {
+          return false;
+        }
+      }),
   ) {
     const match = /^(\d+)(?:[,.](\d{1,2}))?$/.exec(raw);
     if (!match) throw new Error("Ungültiger Preis");
@@ -724,7 +777,9 @@
     trace.click_sent =
       !changed() && (before === null || trace.after_pointerdown === before);
     if (trace.click_sent) el.click();
-    await sleep(SETTLE_AFTER_CLICK_MS);
+    await waitForForm(
+      () => before === null || changed() || el.isConnected === false,
+    );
     trace.after = el.getAttribute("aria-expanded");
     if (
       el.getAttribute("aria-haspopup") === "menu" &&
@@ -795,7 +850,7 @@
           });
         for (const { el, action } of fields) {
           setReactInputValue(el, action.value);
-          await sleep(SETTLE_AFTER_TEXT_MS);
+          await waitForForm(() => el.value === action.value);
         }
         return {
           detail: `${fields.length} Textfelder ausgefüllt; nicht gespeichert`,
@@ -818,7 +873,14 @@
           setReactInputValue(el, cmd.value);
           if (["title--input", "description--input"].includes(cmd.target))
             el.blur?.();
-          await sleep(SETTLE_AFTER_TEXT_MS);
+          await waitForForm(() => {
+            const current = findTextInput(cmd.target);
+            return (
+              current &&
+              (current.tagName === "SELECT" ||
+                cleanText(current.value) === cleanText(cmd.value))
+            );
+          });
         }
         if (["title--input", "description--input"].includes(cmd.target)) {
           const actual = findTextInput(cmd.target);
@@ -852,7 +914,10 @@
         const init = { key: cmd.key, bubbles: true, cancelable: true };
         active.dispatchEvent(new KeyboardEvent("keydown", init));
         active.dispatchEvent(new KeyboardEvent("keyup", init));
-        await sleep(SETTLE_AFTER_TEXT_MS);
+        await waitForForm(
+          () =>
+            !document.querySelector?.("[data-radix-popper-content-wrapper]"),
+        );
         return {
           detail: `Taste gesendet: ${cmd.key}`,
           snapshot: extractDomSnapshot(`key-${cmd.key}`),
@@ -860,8 +925,14 @@
       }
 
       case "attach_photo": {
+        const thumbnails = () =>
+          document.querySelectorAll?.(
+            '[data-testid^="media-select-grid-delete-button-"]',
+          )?.length ?? 0;
+        const before = thumbnails();
         const detail = attachPhotoToInput(cmd.filename, cmd.jpeg_base64);
-        await sleep(SETTLE_AFTER_CLICK_MS * 2);
+        // Rust independently checks the exact increment and never retries the upload.
+        await waitForState(() => thumbnails() > before, 40);
         return {
           detail,
           snapshot: extractDomSnapshot(`photo-${cmd.filename}`),

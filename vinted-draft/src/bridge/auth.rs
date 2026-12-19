@@ -51,9 +51,33 @@ impl SessionToken {
     }
 }
 pub(super) fn local_addr(raw: &str) -> Result<SocketAddr, Error> {
+    // Never let container detection expand the client's allowed destinations.
+    listener_addr(raw, false)
+}
+
+pub(super) fn listener_addr(raw: &str, devcontainer: bool) -> Result<SocketAddr, Error> {
     let addr: SocketAddr = raw.parse()?;
-    if !addr.ip().is_loopback() {
-        return Err("Nur lokale Bridge-Adressen erlaubt".into());
+    if addr.ip().is_loopback() || (devcontainer && addr.ip() == std::net::Ipv4Addr::UNSPECIFIED) {
+        return Ok(addr);
     }
-    Ok(addr)
+    Err("Nur lokale Bridge-Adressen erlaubt".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn docker_forwarding_only_relaxes_the_devcontainer_listener() {
+        let wildcard = "0.0.0.0:4720";
+        assert!(listener_addr(wildcard, true).is_ok());
+        assert!(listener_addr(wildcard, false).is_err());
+        assert!(local_addr(wildcard).is_err());
+        for container in [true, false] {
+            assert!(listener_addr("127.0.0.1:4720", container).is_ok());
+            assert!(listener_addr("[::1]:4720", container).is_ok());
+            assert!(listener_addr("[::]:4720", container).is_err());
+            assert!(listener_addr("192.168.1.1:4720", container).is_err());
+        }
+    }
 }

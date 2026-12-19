@@ -12,8 +12,8 @@ use vinted_draft::attributes::{
 };
 use vinted_draft::bridge::DraftPlan;
 use vinted_draft::bridge::{
-    BridgeClient, BridgeConfig, BridgeServer, BrowserCommand, DEFAULT_BRIDGE_ADDR, DomSnapshot,
-    SessionToken,
+    BridgeClient, BridgeConfig, BridgeServer, BrowserCommand, DomSnapshot, SessionToken,
+    default_listener_addr,
 };
 use vinted_draft::category_tree::{
     CategoryTreeConfig, DEFAULT_ROOT_CATEGORY, JevCategoryChooser, select_category_tree,
@@ -131,13 +131,21 @@ fn run_bridge(parsed: BridgeArgs) -> Result<(), Error> {
         },
     };
     let server = BridgeServer::bind(BridgeConfig {
-        token: SessionToken::generate()?,
+        // Only a missing key opts into a fresh token. Never silently replace a
+        // malformed credential that Firefox expects to reuse.
+        token: match Env::load_local().get("VINTED_BRIDGE_TOKEN")? {
+            Some(raw) => raw.parse()?,
+            None => SessionToken::generate()?,
+        },
         debug_snapshots: parsed.debug_snapshots,
         addr: parsed.addr,
         plan,
         out_dir: parsed.out_dir.clone(),
     })?;
     eprintln!("bridge listening on http://{}", server.local_addr());
+    if server.local_addr().ip().is_unspecified() {
+        eprintln!("Docker-Port nur auf 127.0.0.1 des Hosts veröffentlichen.");
+    }
     eprintln!(
         "Koppeln über das Violentmonkey-Menü. Schlüsseldatei: {}",
         server.install_token()?.display()

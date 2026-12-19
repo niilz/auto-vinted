@@ -2,7 +2,8 @@
 //! the host) and the Violentmonkey userscript in the user's normal Firefox.
 //!
 //! Security & safety model:
-//! - Loopback only. Every request needs a per-start token and `X-Vinted-Bridge: 1`.
+//! - Publish Docker ports on host loopback only. The container listener must
+//!   accept forwarded traffic. All requests need the token and `X-Vinted-Bridge: 1`.
 //!   In any web browser, setting a non-CORS-safelisted header forces an
 //!   `OPTIONS` preflight, which this server rejects with `403` and zero
 //!   `Access-Control-Allow-*` headers — blocking arbitrary websites via SOP.
@@ -33,6 +34,20 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
 pub const DEFAULT_BRIDGE_ADDR: &str = "127.0.0.1:4720";
+
+fn in_docker_devcontainer() -> bool {
+    Path::new("/.dockerenv").is_file() && Path::new("/usr/local/etc/vscode-dev-containers").is_dir()
+}
+
+pub fn default_listener_addr() -> &'static str {
+    // Docker forwards to the container's network interface, not its loopback.
+    if in_docker_devcontainer() {
+        "0.0.0.0:4720"
+    } else {
+        DEFAULT_BRIDGE_ADDR
+    }
+}
+
 const BRIDGE_MARKER_HEADER: &str = "X-Vinted-Bridge";
 const BRIDGE_MARKER_VALUE: &str = "1";
 const ALLOWED_ORIGIN: &str = "https://www.vinted.de";
@@ -200,7 +215,7 @@ pub struct BridgeServer {
 impl BridgeServer {
     pub fn bind(config: BridgeConfig) -> Result<Self, Error> {
         fs::create_dir_all(&config.out_dir)?;
-        let server = Server::http(auth::local_addr(&config.addr)?)
+        let server = Server::http(auth::listener_addr(&config.addr, in_docker_devcontainer())?)
             .map_err(|err| format!("Bridge konnte nicht auf {} starten: {err}", config.addr))?;
         let local_addr = server
             .server_addr()

@@ -194,6 +194,7 @@ test(
     assert.equal(JSON.parse(result.stdout).steps.Preis, "verified");
     const observed = JSON.parse((await run(["bridge-exec", "inspect"])).stdout);
     assert.equal(observed.snapshot.fields[1].value, full);
+    assert.equal(observed.detail, "DOM ausgelesen (draft-v2)");
     assert.equal(JSON.parse(result.stdout).draft_saved, false);
     // A category change can replace the whole field set. Never keep a fixed
     // shirt/jeans catalog in the implementation or reuse stale handles.

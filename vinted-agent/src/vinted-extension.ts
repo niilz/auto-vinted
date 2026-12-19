@@ -571,6 +571,7 @@ export function createVintedExtension(
       const applied = results.attributes as
         { brand?: string; size?: string; condition?: string } | undefined;
       binding?.confirm([
+        ...(results.package_size ? ["Paketgröße"] : []),
         ...(applied?.brand ? ["Marke"] : []),
         ...(applied?.size ? ["Größe"] : []),
         ...(applied?.condition ? ["Zustand"] : []),

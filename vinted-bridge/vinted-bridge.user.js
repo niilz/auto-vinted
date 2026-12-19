@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Vinted Draft Local Bridge
 // @namespace    https://local.auto-vinted
-// @version      1.1.0
+// @version      1.2.0
 // @description  Autonomously executes local vinted-draft DOM commands (photos, text, category & dropdown clicks) on /items/new. Never publishes.
 // @match        https://www.vinted.de/items/new*
 // @grant        GM_xmlhttpRequest
@@ -879,7 +879,7 @@
       }
       case "inspect_dom":
         return {
-          detail: "DOM ausgelesen",
+          detail: "DOM ausgelesen (draft-v2)",
           snapshot: extractDomSnapshot(cmd.note || "inspect"),
         };
 
@@ -1096,7 +1096,7 @@
           <span id="vd-dot" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#64748b;"></span>
           <span>vinted-draft Auto-Bridge</span>
         </span>
-        <span style="font-size:10px;color:#94a3b8;">v1.1 · nur ausfüllen</span>
+        <span style="font-size:10px;color:#94a3b8;">v1.2 · nur ausfüllen</span>
       </div>
       <div id="vd-status" style="color:#cbd5e1;font-size:11px;line-height:1.35;word-break:break-word;">Verbinde automatisch mit 127.0.0.1:4720…</div>
     `;

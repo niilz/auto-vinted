@@ -19,7 +19,7 @@ import {
   defaultRunner,
   formatRunOutput,
 } from "./vinted-extension.js";
-import { DraftBinding, pairing } from "./resume.js";
+import { DraftBinding, pairing, assertProtocol } from "./resume.js";
 
 interface CliOptions {
   dbPath?: string;
@@ -100,15 +100,16 @@ async function main(): Promise<void> {
     binding.runId,
     bridge,
   );
-  if (opts.resume) {
-    const before = JSON.parse(
-      formatRunOutput(
-        await run(
-          ["bridge-exec", "inspect"],
-          path.join(repoRoot, "vinted-draft"),
-        ),
+  const before = JSON.parse(
+    formatRunOutput(
+      await run(
+        ["bridge-exec", "inspect"],
+        path.join(repoRoot, "vinted-draft"),
       ),
-    );
+    ),
+  );
+  assertProtocol(before);
+  if (opts.resume) {
     binding.check(before.snapshot);
     opts.price ??= binding.price;
   }

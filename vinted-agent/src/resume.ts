@@ -16,6 +16,13 @@ export function pairing() {
     path.join(os.homedir(), ".local/state/auto-vinted/bridge.token"),
   );
 }
+// Older scripts do not provide full descriptions or thumbnail witnesses.
+export function assertProtocol(reply: { detail?: string }) {
+  if (reply.detail !== "DOM ausgelesen (draft-v2)")
+    throw new Error(
+      "Userscript ab Version 1.2.0 erforderlich. Kein Upload gestartet.",
+    );
+}
 interface Snapshot {
   url: string;
   buttons: { data_testid?: string; photo_ref?: string; label?: string }[];

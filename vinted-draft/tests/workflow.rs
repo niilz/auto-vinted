@@ -181,8 +181,9 @@ fn rejected_price_does_not_block_independent_steps_but_navigation_does() {
         if navigated {
             recovery.url = "https://www.vinted.de/member/123".into();
         }
-        let mut bridge =
-            FakeWorkflowBridge::new(vec![dom.clone(), recovery, dom.clone(), dom.clone()]);
+        let mut after = dom.clone();
+        after.buttons[0]["selected"] = json!(true);
+        let mut bridge = FakeWorkflowBridge::new(vec![dom.clone(), recovery, dom.clone(), after]);
         let report = run_draft_workflow::<NoMatFn>(
             &mut bridge,
             Default::default(),
@@ -253,7 +254,13 @@ fn selects_package_size_without_touching_save_or_publish() {
             {"data_testid": "upload-form-save-button", "label": "Hochladen"}
         ]),
     );
-    let after_pkg = before.clone();
+    let mut inert = FakeWorkflowBridge::new(vec![before.clone(), before.clone()]);
+    assert!(select_package_size_on_bridge(&mut inert, "Mittel").is_err());
+    let mut after_pkg = before.clone();
+    after_pkg.buttons[0]["selected"] = json!(true);
+    let mut already = FakeWorkflowBridge::new(vec![after_pkg.clone()]);
+    assert!(select_package_size_on_bridge(&mut already, "Mittel").is_ok());
+    assert!(already.actions.is_empty());
     let after_draft = snap_with_buttons("https://www.vinted.de/member/12345", json!([]));
 
     let mut bridge = FakeWorkflowBridge::new(vec![before.clone(), after_pkg, before, after_draft]);
@@ -503,7 +510,9 @@ fn workflow_selects_package_size_via_chooser_and_jev_chooser_bundles_one_call() 
             }
         ]),
     );
-    let mut bridge = FakeWorkflowBridge::new(vec![pkg_dom.clone(), pkg_dom]);
+    let mut after = pkg_dom.clone();
+    after.buttons[0]["selected"] = json!(true);
+    let mut bridge = FakeWorkflowBridge::new(vec![pkg_dom, after]);
     let mut pkg_chooser = FakePkgChooser;
     type NoMatFn = fn(
         &[vinted_draft::materials::MaterialOption],

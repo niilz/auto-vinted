@@ -36,12 +36,34 @@ test("new category fields and current options can be addressed, but stale or unr
     "cut-23",
     "--exact",
   ]);
-  assert.deepEqual(formCommand(snapshot, "measurement-waist--input", "82"), [
-    "bridge-exec",
-    "text",
-    "measurement-waist--input",
-    "82",
-  ]);
+  // Only the deterministic measurement path may write centimetres.
+  assert.throws(() => formCommand(snapshot, "measurement-waist--input", "82"));
+  for (const field of [
+    { id: "fit", disabled: true },
+    { id: "fit", readonly: true },
+    { id: "measurement-waist--input", handle: "fit" },
+  ])
+    assert.throws(() =>
+      formCommand({ ...snapshot, fields: [field] }, "fit", "82"),
+    );
+  assert.throws(() =>
+    formCommand(
+      { ...snapshot, fields: [{ id: "fit" }, { id: "fit" }] },
+      "fit",
+      "A",
+    ),
+  );
+  assert.deepEqual(
+    formCommand(
+      {
+        ...snapshot,
+        fields: [{ id: "fit", tag: "select", options: ["Eng", "Weit"] }],
+      },
+      "fit",
+      "Weit",
+    ),
+    ["bridge-exec", "text", "fit", "Weit"],
+  );
   for (const target of [
     "cut-24",
     "upload-form-save-draft-button",

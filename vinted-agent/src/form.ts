@@ -7,6 +7,8 @@ interface Control {
   role?: string;
   input_type?: string;
   tag?: string;
+  disabled?: boolean;
+  readonly?: boolean;
 }
 interface Snapshot {
   fields: Control[];
@@ -28,9 +30,24 @@ export function formCommand(
     target.startsWith("upload-form-")
   )
     throw new Error("Unzulässiges Feld");
-  const field = dom.fields.find(matches);
+  const fields = dom.fields.filter(matches);
+  const field = fields[0];
+  if (
+    fields.length > 1 ||
+    field?.disabled ||
+    [target, field?.data_testid, field?.id].some((key) =>
+      key?.startsWith("measurement-"),
+    )
+  )
+    throw new Error(
+      "Feld nicht eindeutig, deaktiviert oder nur für Maßberechnung",
+    );
   if (value !== undefined) {
-    if (field?.tag === "select" && !field.options?.includes(value))
+    if (field?.readonly) throw new Error("Feld ist schreibgeschützt");
+    if (
+      field?.tag === "select" &&
+      field.options?.filter((option) => option === value).length !== 1
+    )
       throw new Error("Unbekannte Auswahl");
     if (
       field &&

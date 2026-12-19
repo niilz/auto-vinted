@@ -4,9 +4,8 @@
 
 use crate::analysis::MODEL;
 use crate::attributes::{
-    AttributeApplyReport, AttributeBridge, AttributeRequest, BRAND_TRIGGER_TESTID, ColorChooser,
-    ConditionChooser, SIZE_TRIGGER_TESTID, apply_attributes_to_bridge, extract_brand_options,
-    extract_size_options,
+    self, AttributeApplyReport, AttributeBridge, BRAND_TRIGGER_TESTID, ColorChooser,
+    ConditionChooser, SIZE_TRIGGER_TESTID, extract_brand_options, extract_size_options,
 };
 use crate::bridge::{BridgeClient, BrowserCommand, DomSnapshot};
 use crate::category_tree::{
@@ -707,23 +706,60 @@ where
             || effective_size.is_some()
             || request.condition.is_some())
     {
-        let applied = steps.attempt(bridge, "Attribute", |b| {
-            apply_attributes_to_bridge(
-                &mut BridgeAdapter(b),
-                hooks.color_chooser,
-                hooks.condition_chooser,
-                &AttributeRequest {
-                    brand: effective_brand,
-                    size: effective_size,
-                    condition: request.condition.clone(),
-                },
-            )
-        })?;
-        if let Some(attr) = &applied {
-            warnings.extend(attr.warnings.clone());
-            warnings.extend(attr.skipped.clone());
-        }
-        applied
+        // Each choice can reveal a different menu. Never reuse another field's
+        // option set or lose earlier confirmations if a later choice is unavailable.
+        let initial = bridge.inspect("auto-attributes-start")?;
+        ensure_no_vinted_error(&initial)?;
+        let mut notes = Vec::new();
+        let brand = match effective_brand {
+            Some(brand) => steps.attempt(bridge, "Marke", |b| {
+                attributes::apply_brand(&mut BridgeAdapter(b), &initial, &brand)
+            })?,
+            None => None,
+        };
+        let size = match effective_size {
+            Some(size) => steps.attempt(bridge, "Größe", |b| {
+                attributes::apply_size(&mut BridgeAdapter(b), &size)
+            })?,
+            None => None,
+        };
+        let condition = match (&request.condition, hooks.condition_chooser) {
+            (Some(value), _) => steps.attempt(bridge, "Zustand", |b| {
+                attributes::apply_condition(&mut BridgeAdapter(b), value)
+            })?,
+            (None, Some(chooser)) => steps.attempt(bridge, "Zustand", |b| {
+                attributes::apply_condition_with_chooser(
+                    &mut BridgeAdapter(b),
+                    chooser,
+                    &mut notes,
+                )?
+                .ok_or_else(|| "Keine Auswahl".into())
+            })?,
+            _ => None,
+        };
+        let colors = if let Some(chooser) = hooks.color_chooser {
+            steps
+                .attempt(bridge, "Farbe", |b| {
+                    let choices =
+                        attributes::apply_colors(&mut BridgeAdapter(b), chooser, &mut notes)?;
+                    if choices.is_empty() {
+                        return Err("Keine Auswahl".into());
+                    }
+                    Ok(choices)
+                })?
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        warnings.extend(notes.clone());
+        Some(AttributeApplyReport {
+            brand,
+            size,
+            condition,
+            colors,
+            skipped: Vec::new(),
+            warnings: notes,
+        })
     } else {
         None
     };

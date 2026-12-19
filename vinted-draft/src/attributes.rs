@@ -351,7 +351,7 @@ fn find_unique_ci<'a>(options: &'a [DomOption], wanted: &str) -> Result<&'a DomO
     Ok(first)
 }
 
-fn apply_brand(
+pub(crate) fn apply_brand(
     bridge: &mut dyn AttributeBridge,
     initial: &DomSnapshot,
     brand: &str,
@@ -372,7 +372,7 @@ fn apply_brand(
     let mut options = extract_brand_options(&filtered);
     // Vinted's brand search debounces/fetches asynchronously; wait briefly if empty.
     for attempt in 0..6 {
-        if !options.is_empty() {
+        if options.iter().any(|o| o.label.eq_ignore_ascii_case(brand)) {
             break;
         }
         std::thread::sleep(Duration::from_millis(350));
@@ -399,7 +399,7 @@ fn apply_brand(
     Ok(chosen.label)
 }
 
-fn apply_size(bridge: &mut dyn AttributeBridge, size: &str) -> Result<String, Error> {
+pub(crate) fn apply_size(bridge: &mut dyn AttributeBridge, size: &str) -> Result<String, Error> {
     let _ = bridge.click_id(SIZE_TRIGGER_TESTID)?;
     let opened = bridge.inspect("attr-size-open")?;
     ensure_no_vinted_error(&opened)?;
@@ -429,7 +429,10 @@ fn apply_size(bridge: &mut dyn AttributeBridge, size: &str) -> Result<String, Er
     Ok(chosen.label)
 }
 
-fn apply_condition(bridge: &mut dyn AttributeBridge, condition: &str) -> Result<String, Error> {
+pub(crate) fn apply_condition(
+    bridge: &mut dyn AttributeBridge,
+    condition: &str,
+) -> Result<String, Error> {
     let _ = bridge.click_id(CONDITION_TRIGGER_TESTID)?;
     let opened = bridge.inspect("attr-condition-open")?;
     ensure_no_vinted_error(&opened)?;
@@ -449,7 +452,7 @@ fn apply_condition(bridge: &mut dyn AttributeBridge, condition: &str) -> Result<
     Ok(chosen.label)
 }
 
-fn apply_colors(
+pub(crate) fn apply_colors(
     bridge: &mut dyn AttributeBridge,
     chooser: &mut dyn ColorChooser,
     warnings: &mut Vec<String>,
@@ -522,7 +525,7 @@ fn apply_colors(
     Ok(applied)
 }
 
-fn apply_condition_with_chooser(
+pub(crate) fn apply_condition_with_chooser(
     bridge: &mut dyn AttributeBridge,
     chooser: &mut dyn ConditionChooser,
     warnings: &mut Vec<String>,

@@ -13,7 +13,7 @@ function context() {
   vm.runInNewContext(
     script.replace(
       "  function mountPanel()",
-      `Object.assign(globalThis,{executeCommand,handleFor,resolveHandle,selectOption,verifyText,writePrice,snapshotValue,waitForState});\n  function mountPanel()`,
+      `Object.assign(globalThis,{executeCommand,handleFor,resolveHandle,selectOption,verifyText,writePrice,snapshotValue,waitForState,controlMatches});\n  function mountPanel()`,
     ),
     api,
   );
@@ -123,6 +123,18 @@ test("bounded state wait tolerates transient values and never repeats a write", 
     false,
   );
   assert.equal(reads, 4);
+});
+test("native selects must retain the chosen value after React rerenders", () => {
+  const { controlMatches } = context();
+  const select = {
+    tagName: "SELECT",
+    options: [{ textContent: "Weit", value: "wide" }],
+    value: "",
+  };
+  assert.equal(controlMatches(select, "Weit"), false);
+  select.value = "wide";
+  assert.equal(controlMatches(select, "Weit"), true);
+  assert.equal(controlMatches(null, "Weit"), false);
 });
 test("no browser commands after navigation", async () => {
   const api = context();

@@ -210,6 +210,40 @@ fn rejected_price_does_not_block_independent_steps_but_navigation_does() {
 }
 
 #[test]
+fn size_rejection_still_allows_condition_from_the_current_menu() {
+    type NoMatFn = fn(
+        &[vinted_draft::materials::MaterialOption],
+    ) -> Result<vinted_draft::materials::MaterialAnalysis, Error>;
+    let idle = snap_with_buttons("https://www.vinted.de/items/new", json!([]));
+    let mut opened = idle.clone();
+    opened.fields = vec![json!({"role":"radio","id":"condition-2","label":"Sehr gut"})];
+    let mut selected = idle.clone();
+    selected.buttons =
+        vec![json!({"data_testid":"category-condition-single-list-input","label":"Sehr gut"})];
+    let mut bridge =
+        FakeWorkflowBridge::new(vec![idle.clone(), idle.clone(), idle, opened, selected]);
+    let result = run_draft_workflow::<NoMatFn>(
+        &mut bridge,
+        Default::default(),
+        None,
+        &DraftWorkflowRequest {
+            size: Some("L".into()),
+            condition: Some("Sehr gut".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        result.attributes.unwrap().condition.as_deref(),
+        Some("Sehr gut")
+    );
+    assert_eq!(
+        result.steps["Größe"],
+        vinted_draft::session::StepStatus::NeedsReview
+    );
+}
+
+#[test]
 fn selects_package_size_without_touching_save_or_publish() {
     let before = snap_with_buttons(
         "https://www.vinted.de/items/new",

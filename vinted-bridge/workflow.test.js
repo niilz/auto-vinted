@@ -79,7 +79,12 @@ test(
       document: {
         readyState: "loading",
         addEventListener() {},
-        querySelector: (s) => (s.includes("add-photos-input") ? input : title),
+        querySelector: (s) =>
+          s.includes("add-photos-input")
+            ? input
+            : s.includes("title--input")
+              ? title
+              : null,
       },
       DataTransfer: class {
         files = [];

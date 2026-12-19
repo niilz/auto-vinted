@@ -66,8 +66,9 @@ pub(super) struct BridgeArgs {
     pub plan_path: Option<PathBuf>,
     #[arg(long, default_value = default_listener_addr())]
     pub addr: String,
-    #[arg(long, default_value = "../tmp/vinted-dom")]
-    pub out_dir: PathBuf,
+    /// Zielverzeichnis für Debug-Snapshots (Standard: <repo>/tmp/vinted-dom)
+    #[arg(long)]
+    pub out_dir: Option<PathBuf>,
 }
 #[derive(Args)]
 pub(super) struct Connection {
@@ -110,6 +111,9 @@ pub(super) struct Create {
     pub measurements_report: Option<PathBuf>,
     #[arg(long)]
     pub measure: Vec<MeasurementArg>,
+    /// Zielverzeichnis für Entwurfssitzungen (Standard: <repo>/tmp/drafts)
+    #[arg(long)]
+    pub drafts_dir: Option<PathBuf>,
 }
 #[derive(Subcommand)]
 pub(super) enum Action {

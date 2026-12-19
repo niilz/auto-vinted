@@ -16,7 +16,15 @@ pub struct Env {
 
 impl Env {
     pub fn load_local() -> Self {
-        Self::from_dotenv_path(Path::new(".env"))
+        let primary = Path::new(".env");
+        if primary.is_file() {
+            return Self::from_dotenv_path(primary);
+        }
+        let nested = Path::new("vinted-draft/.env");
+        if nested.is_file() {
+            return Self::from_dotenv_path(nested);
+        }
+        Self::from_dotenv_path(primary)
     }
 
     pub fn from_dotenv_path(path: &Path) -> Self {

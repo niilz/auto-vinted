@@ -104,7 +104,7 @@ export class DraftBinding {
   }
   release() {
     if (this.lock) {
-      fs.unlinkSync(this.lock);
+      fs.rmSync(this.lock, { force: true });
       this.lock = undefined;
     }
   }

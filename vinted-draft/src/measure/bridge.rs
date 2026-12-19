@@ -237,22 +237,28 @@ pub fn apply_measurements_to_bridge(
             continue;
         };
 
+        if !(1.0..=f64::from(u32::MAX)).contains(&cm.round()) {
+            warnings.push(format!("{}: ungültiges Maß", field.display_name));
+            missing.push(field.clone());
+            continue;
+        }
         let formatted = format!("{}", cm.round() as u32);
-        let _ = bridge.set_text(&field.target_id, &formatted)?;
-        let after = bridge.inspect(&format!("auto-measurements-after-{}", field.key))?;
-        ensure_no_vinted_error(&after)?;
-
-        let confirmed = extract_measurement_fields(&after)
-            .into_iter()
-            .find(|f| f.target_id == field.target_id)
-            .and_then(|f| f.current_value)
-            .is_some_and(|v| v == formatted);
-        if !confirmed {
-            return Err(format!(
-                "Maß \"{}\" ({}) wurde nach Eingabe von \"{formatted}\" im DOM nicht bestätigt.",
-                field.display_name, field.target_id
-            )
-            .into());
+        // A previous edit may have changed the meaning or value of this field.
+        // Preserve manual input and skip already confirmed values on a resumed run.
+        let lookup = |dom: &DomSnapshot| {
+            extract_measurement_fields(dom)
+                .into_iter()
+                .find(|f| f.target_id == field.target_id && f.display_name == field.display_name)
+        };
+        if lookup(&current).is_some_and(|f| f.current_value.is_none()) {
+            bridge.set_text(&field.target_id, &formatted)?;
+            current = bridge.inspect(&format!("auto-measurements-after-{}", field.key))?;
+            ensure_no_vinted_error(&current)?;
+        }
+        if !lookup(&current).is_some_and(|f| f.current_value.as_deref() == Some(&formatted)) {
+            warnings.push(format!("{}: Maß nicht bestätigt", field.display_name));
+            missing.push(field.clone());
+            continue;
         }
 
         filled.push(FilledMeasurement {
@@ -260,10 +266,7 @@ pub fn apply_measurements_to_bridge(
             display_name: field.display_name.clone(),
             entered_value: formatted,
         });
-        current = after;
     }
-
-    let _ = current;
     Ok(MeasurementApplyReport {
         discovered,
         filled,

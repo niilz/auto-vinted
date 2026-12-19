@@ -76,11 +76,18 @@ impl WorkflowBridge for LiveWorkflowBridge<'_> {
         if self.paused {
             return Err(WorkflowError::Interrupted.into());
         }
-        let outcome = self.client.attach_photo_file(path, self.timeout)?;
+        self.paused = true;
+        let outcome = self
+            .client
+            .attach_photo_file(path, self.timeout)
+            .map_err(|_| WorkflowError::Interrupted)?;
+        let dom = outcome.snapshot.ok_or(WorkflowError::Interrupted)?;
+        ensure_no_vinted_error(&dom).map_err(|_| WorkflowError::Interrupted)?;
+        self.paused = false;
         if !outcome.ok {
             return Err(outcome.detail.into());
         }
-        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
+        Ok(dom)
     }
 }
 

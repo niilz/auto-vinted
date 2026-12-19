@@ -28,7 +28,8 @@ impl<'a> LiveWorkflowBridge<'a> {
             .exec(cmd, self.timeout)
             .map_err(|_| WorkflowError::Interrupted)?;
         let dom = outcome.snapshot.ok_or(WorkflowError::Interrupted)?;
-        ensure_no_vinted_error(&dom).map_err(|_| WorkflowError::Interrupted)?;
+        dom.ensure_no_vinted_error()
+            .map_err(|_| WorkflowError::Interrupted)?;
         self.paused = false;
         if !outcome.ok {
             return Err("Formularaktion nicht bestätigt".into());
@@ -82,7 +83,8 @@ impl WorkflowBridge for LiveWorkflowBridge<'_> {
             .attach_photo_file(path, self.timeout)
             .map_err(|_| WorkflowError::Interrupted)?;
         let dom = outcome.snapshot.ok_or(WorkflowError::Interrupted)?;
-        ensure_no_vinted_error(&dom).map_err(|_| WorkflowError::Interrupted)?;
+        dom.ensure_no_vinted_error()
+            .map_err(|_| WorkflowError::Interrupted)?;
         self.paused = false;
         if !outcome.ok {
             return Err(outcome.detail.into());

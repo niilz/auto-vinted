@@ -259,13 +259,13 @@ impl Steps {
                 if !dom.is_draft_page() {
                     return Err(WorkflowError::WrongPage.into());
                 }
-                ensure_no_vinted_error(&dom)?;
+                dom.ensure_no_vinted_error()?;
                 if !dom.overlays.is_empty() {
                     dom = bridge.press_key("Escape")?;
                     if !dom.is_draft_page() || !dom.overlays.is_empty() {
                         return Err(WorkflowError::Interrupted.into());
                     }
-                    ensure_no_vinted_error(&dom)?;
+                    dom.ensure_no_vinted_error()?;
                 }
                 self.mark(label, StepStatus::NeedsReview)?;
                 Ok(None)
@@ -275,7 +275,7 @@ impl Steps {
 }
 
 pub fn check_empty_form(dom: &DomSnapshot) -> Result<(), Error> {
-    ensure_no_vinted_error(dom)?;
+    dom.ensure_no_vinted_error()?;
     if !dom.is_draft_page() {
         return Err(WorkflowError::WrongPage.into());
     }
@@ -300,19 +300,6 @@ pub fn check_empty_form(dom: &DomSnapshot) -> Result<(), Error> {
         })
     {
         return Err(WorkflowError::Occupied.into());
-    }
-    Ok(())
-}
-
-fn ensure_no_vinted_error(dom: &DomSnapshot) -> Result<(), &'static str> {
-    let has_reload = dom.buttons.iter().any(|b| b["label"] == "Seite neu laden");
-    let has_banner = dom.open_options.iter().any(|o| {
-        o["text"]
-            .as_str()
-            .is_some_and(|s| s.contains("Sorry, etwas ist schiefgelaufen"))
-    });
-    if has_reload || has_banner {
-        return Err("Vinted zeigt einen Fehler. Workflow abgebrochen, kein Neuladen.");
     }
     Ok(())
 }
@@ -389,7 +376,7 @@ pub fn upload_photos_to_bridge(
     for photo in photos {
         let _ = bridge.attach_photo(photo)?;
         let after = bridge.inspect("workflow-photo-after")?;
-        ensure_no_vinted_error(&after)?;
+        after.ensure_no_vinted_error()?;
         let mut next_count = extract_uploaded_photo_count(&after);
         // Vinted's React grid can take 1-3 s after DataTransfer drop to render
         // the thumbnail delete button; poll briefly before failing.
@@ -399,7 +386,7 @@ pub fn upload_photos_to_bridge(
             }
             std::thread::sleep(Duration::from_millis(400));
             let polled = bridge.inspect(&format!("workflow-photo-wait-{attempt}"))?;
-            ensure_no_vinted_error(&polled)?;
+            polled.ensure_no_vinted_error()?;
             next_count = extract_uploaded_photo_count(&polled);
         }
         if next_count <= count {
@@ -437,7 +424,7 @@ fn confirm_package(
     }
     bridge.click_id(target)?;
     let after = bridge.inspect("workflow-package-size-after")?;
-    ensure_no_vinted_error(&after)?;
+    after.ensure_no_vinted_error()?;
     if !selected(&after) {
         return Err("Paketgröße nicht bestätigt".into());
     }
@@ -450,7 +437,7 @@ pub fn select_package_size_on_bridge(
     wanted: &str,
 ) -> Result<String, Error> {
     let before = bridge.inspect("workflow-package-size-start")?;
-    ensure_no_vinted_error(&before)?;
+    before.ensure_no_vinted_error()?;
     let options = extract_package_sizes(&before);
     let chosen = options
         .into_iter()
@@ -491,7 +478,7 @@ fn collect_live_label_candidates(
     if need_brand {
         let _ = bridge.click_id(BRAND_TRIGGER_TESTID)?;
         let dom = bridge.inspect("workflow-labels-brand-open")?;
-        ensure_no_vinted_error(&dom)?;
+        dom.ensure_no_vinted_error()?;
         brands = extract_brand_options(&dom)
             .into_iter()
             .map(|o| o.label)
@@ -505,7 +492,7 @@ fn collect_live_label_candidates(
     if need_size {
         let _ = bridge.click_id(SIZE_TRIGGER_TESTID)?;
         let dom = bridge.inspect("workflow-labels-size-open")?;
-        ensure_no_vinted_error(&dom)?;
+        dom.ensure_no_vinted_error()?;
         sizes = extract_size_options(&dom)
             .into_iter()
             .map(|o| o.label)
@@ -562,7 +549,7 @@ fn select_package_size_with_chooser(
     warnings: &mut Vec<String>,
 ) -> Result<Option<String>, Error> {
     let before = bridge.inspect("workflow-package-size-auto")?;
-    ensure_no_vinted_error(&before)?;
+    before.ensure_no_vinted_error()?;
     let options = extract_package_sizes(&before);
     if options.is_empty() {
         return Ok(None);
@@ -731,7 +718,7 @@ where
         // Each choice can reveal a different menu. Never reuse another field's
         // option set or lose earlier confirmations if a later choice is unavailable.
         let initial = bridge.inspect("auto-attributes-start")?;
-        ensure_no_vinted_error(&initial)?;
+        initial.ensure_no_vinted_error()?;
         let mut notes = Vec::new();
         let brand = match effective_brand {
             Some(brand) => steps.attempt(bridge, "Marke", |b| {
@@ -796,7 +783,7 @@ where
         resolved_measurements.clear();
     } else if let Some(provider) = hooks.measurement_provider {
         let dom_now = bridge.inspect("workflow-discover-measurements")?;
-        ensure_no_vinted_error(&dom_now)?;
+        dom_now.ensure_no_vinted_error()?;
         let required = extract_measurement_fields(&dom_now);
         if !required.is_empty() {
             let guide = fetch_measurement_guide(bridge);
@@ -810,7 +797,7 @@ where
         && resolved_measurements.is_empty()
     {
         let dom_now = bridge.inspect("workflow-discover-measurements")?;
-        ensure_no_vinted_error(&dom_now)?;
+        dom_now.ensure_no_vinted_error()?;
         let required = extract_measurement_fields(&dom_now);
         if !required.is_empty() {
             let names: Vec<&str> = required.iter().map(|f| f.display_name.as_str()).collect();
@@ -872,7 +859,7 @@ where
         if !dom.is_draft_page() {
             return Err(WorkflowError::WrongPage.into());
         }
-        ensure_no_vinted_error(&dom)?;
+        dom.ensure_no_vinted_error()?;
         discover_fields(&dom)
     } else {
         Vec::new()

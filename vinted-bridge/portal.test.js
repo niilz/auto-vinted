@@ -244,3 +244,61 @@ test("extracts visible modal images for measurement guides without duplicates", 
   );
   assert.equal(result.modal_images[0]?.alt, "Messanleitung Oberteil");
 });
+
+test("exposes and allows clicking the measurements-guide span with trailing period", () => {
+  const guideSpan = {
+    tagName: "SPAN",
+    textContent: "Ratgeber zum Ausmessen.",
+    closest: () => null,
+    contains: () => false,
+    getAttribute: (name) =>
+      name === "data-testid" ? "measurements-guide" : null,
+    hasAttribute: () => false,
+    getBoundingClientRect: () => ({ width: 150, height: 18 }),
+  };
+  const longLi = {
+    tagName: "LI",
+    textContent:
+      "Schulterweite: Miss die Weite von Schulternaht zu Schulternaht an der Rückseite des Artikels auf einer flachen Unterlage ohne den Stoff zu dehnen.",
+    closest: (sel) => (sel === '[role="dialog"]' ? {} : null),
+    contains: () => false,
+    getAttribute: () => null,
+    hasAttribute: () => false,
+    getBoundingClientRect: () => ({ width: 320, height: 40 }),
+  };
+  const context = {
+    CSS: { escape: (s) => s },
+    window: {
+      getComputedStyle: () => ({ display: "inline" }),
+      location: { href: "https://www.vinted.de/items/new" },
+    },
+    document: {
+      title: "Vinted",
+      readyState: "loading",
+      addEventListener() {},
+      getElementById: () => null,
+      querySelector: (selector) =>
+        selector === '[data-testid="measurements-guide"]' ? guideSpan : null,
+      querySelectorAll: (selector) => {
+        if (selector.includes("measurements-guide")) return [guideSpan];
+        if (selector.includes('[role="dialog"] li')) return [longLi];
+        return [];
+      },
+    },
+  };
+  load(
+    context,
+    "globalThis.snapshot = extractDomSnapshot; globalThis.findClickable = findClickableTarget; globalThis.allowed = allowedControl;",
+  );
+  const snap = context.snapshot("guide-present");
+  assert.ok(
+    snap.buttons.some((b) => b.data_testid === "measurements-guide"),
+    "measurements-guide span must appear in snapshot buttons",
+  );
+  assert.ok(
+    snap.open_options.some((o) => o.text.startsWith("Schulterweite:")),
+    "longer dialog li instructions (>140 chars) must be extracted",
+  );
+  assert.equal(context.findClickable("measurements-guide", true), guideSpan);
+  assert.equal(context.allowed(guideSpan, "Ratgeber zum Ausmessen"), true);
+});

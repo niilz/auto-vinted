@@ -65,6 +65,7 @@ impl CommandQueue {
                         | "category-material-multi-list-input"
                         | "category-condition-single-list-input"
                         | "category-size-single-grid-input"
+                        | "measurements-guide"
                 ) || dom.is_some_and(|s| {
                     s.open_options
                         .iter()

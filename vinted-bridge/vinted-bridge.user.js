@@ -362,7 +362,11 @@
       const text = cleanText(el.textContent);
       const testId = el.getAttribute("data-testid");
       const key = `${testId || ""}|${text}`;
-      if (!text || text.length > 140 || seenOpts.has(key)) continue;
+      const maxLen =
+        el.tagName?.toLowerCase() === "li" && el.closest?.('[role="dialog"]')
+          ? 300
+          : 140;
+      if (!text || text.length > maxLen || seenOpts.has(key)) continue;
       // A category-list wrapper concatenates the labels of its children. It must
       // not become a Choice beside the actual entries. Nested same-label controls
       // are harmless and are still deduplicated below.
@@ -386,7 +390,7 @@
     const buttons = [];
     const seenBtns = new Set();
     for (const el of document.querySelectorAll(
-      'button, [role="button"], [data-testid$="-input"]',
+      'button, [role="button"], [data-testid$="-input"], [data-testid="measurements-guide"]',
     )) {
       if (isInSiteChrome(el) || !isVisible(el)) continue;
       if (
@@ -484,18 +488,23 @@
     const id = el.getAttribute("data-testid") || el.getAttribute("id") || "";
     // Category changes reveal new control IDs. Match their live semantics, not a catalog of values.
     if (
+      id === "measurements-guide" ||
       /^(?:[\w-]+-dropdown-input|category-[\w-]+-input|\d+-package-size--cell|(?:catalog|brand|condition|material|filter-grid-option|size-group-\d+-grid-option)-\d+)$/.test(
         id,
       )
     )
       return true;
+    const normalizedTarget = target.replace(/\.$/, "");
     if (
       [
         "Ratgeber zum Ausmessen",
         "Infos zu Größen und Entschädigungen",
-      ].includes(target)
+      ].includes(normalizedTarget)
     )
-      return cleanText(el.textContent) === target && !el.closest("a[href]");
+      return (
+        cleanText(el.textContent).replace(/\.$/, "") === normalizedTarget &&
+        !el.closest("a[href]")
+      );
     if (["Fertig", "Schließen", "OK"].includes(target))
       return (
         !!el.closest('[role="dialog"], [aria-modal="true"]') &&

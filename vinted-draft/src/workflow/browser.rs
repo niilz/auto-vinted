@@ -4,19 +4,36 @@ use super::*;
 pub struct LiveWorkflowBridge<'a> {
     client: &'a BridgeClient,
     timeout: Duration,
+    paused: bool,
 }
 
 impl<'a> LiveWorkflowBridge<'a> {
     pub fn new(client: &'a BridgeClient, timeout: Duration) -> Self {
-        Self { client, timeout }
+        Self {
+            client,
+            timeout,
+            paused: false,
+        }
     }
 
-    fn exec_checked(&self, cmd: &BrowserCommand) -> Result<DomSnapshot, Error> {
-        let outcome = self.client.exec(cmd, self.timeout)?;
-        if !outcome.ok {
-            return Err(outcome.detail.into());
+    fn exec_checked(&mut self, cmd: &BrowserCommand) -> Result<DomSnapshot, Error> {
+        // Missing acknowledgements are not field rejections. Even callers that
+        // ignore optional guide failures must never send another mutation.
+        if self.paused {
+            return Err(WorkflowError::Interrupted.into());
         }
-        outcome.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
+        self.paused = true;
+        let outcome = self
+            .client
+            .exec(cmd, self.timeout)
+            .map_err(|_| WorkflowError::Interrupted)?;
+        let dom = outcome.snapshot.ok_or(WorkflowError::Interrupted)?;
+        ensure_no_vinted_error(&dom).map_err(|_| WorkflowError::Interrupted)?;
+        self.paused = false;
+        if !outcome.ok {
+            return Err("Formularaktion nicht bestätigt".into());
+        }
+        Ok(dom)
     }
 }
 
@@ -56,6 +73,9 @@ impl WorkflowBridge for LiveWorkflowBridge<'_> {
     }
 
     fn attach_photo(&mut self, path: &Path) -> Result<DomSnapshot, Error> {
+        if self.paused {
+            return Err(WorkflowError::Interrupted.into());
+        }
         let outcome = self.client.attach_photo_file(path, self.timeout)?;
         if !outcome.ok {
             return Err(outcome.detail.into());

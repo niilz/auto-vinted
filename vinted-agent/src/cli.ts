@@ -43,28 +43,34 @@ function parseArgs(argv: string[]): CliOptions {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    const nextValue = (errorMessage = `Wert fehlt für ${arg}`): string => {
+      const val = argv[++i];
+      if (!val) throw new Error(errorMessage);
+      return val;
+    };
     if (arg === "--resume") {
-      if (!argv[i + 1]) throw new Error("Entwurfskennung fehlt");
-      opts.resume = argv[++i];
-    } else if (arg === "--db" && argv[i + 1]) {
-      opts.dbPath = path.resolve(argv[++i]);
-    } else if (arg === "--provider" && argv[i + 1]) {
-      opts.provider = argv[++i];
-    } else if (arg === "--model" && argv[i + 1]) {
-      opts.modelId = argv[++i];
-    } else if (arg === "--thinking" && argv[i + 1]) {
-      opts.thinking = argv[++i] as ModelThinkingLevel;
-    } else if (arg === "--photo" && argv[i + 1]) {
-      opts.photos.push(path.resolve(argv[++i]));
-    } else if (arg === "--price" && argv[i + 1]) {
-      opts.price = argv[++i];
-    } else if (arg === "--prompt" && argv[i + 1]) {
-      opts.prompt = argv[++i];
+      opts.resume = nextValue("Entwurfskennung fehlt");
+    } else if (arg === "--db") {
+      opts.dbPath = path.resolve(nextValue());
+    } else if (arg === "--provider") {
+      opts.provider = nextValue();
+    } else if (arg === "--model") {
+      opts.modelId = nextValue();
+    } else if (arg === "--thinking") {
+      opts.thinking = nextValue() as ModelThinkingLevel;
+    } else if (arg === "--photo") {
+      opts.photos.push(path.resolve(nextValue()));
+    } else if (arg === "--price") {
+      opts.price = nextValue();
+    } else if (arg === "--prompt") {
+      opts.prompt = nextValue();
     } else if (arg === "-h" || arg === "--help") {
       console.log(
         `Usage: ./scripts/run-agent.sh [--photo PFAD ...] [--price EUR] [--resume draft-ID] [--db PFAD.sqlite] [--provider openai] [--model gpt-6.2-sol] [--thinking medium] [--prompt "..."]`,
       );
       process.exit(0);
+    } else {
+      throw new Error(`Unbekanntes Argument: ${arg}`);
     }
   }
   return opts;

@@ -140,10 +140,18 @@ pub fn analyze(client: &Client, photo: &Path) -> Result<Analysis, Error> {
             .into(),
         );
     }
-    if let (Some(r), Some(g)) = (ruler_box, garment_box)
-        && r[3] >= g[1]
+    if let (
+        Some([ruler_left, ruler_top, ruler_right, ruler_bottom]),
+        Some([garment_left, garment_top, garment_right, garment_bottom]),
+    ) = (ruler_box, garment_box)
     {
-        warnings.push("no_safe_top_crop".into());
+        let separated = ruler_bottom <= garment_top
+            || garment_bottom <= ruler_top
+            || ruler_right <= garment_left
+            || garment_right <= ruler_left;
+        if !separated {
+            warnings.push("no_safe_top_crop".into());
+        }
     }
     Ok(Analysis {
         schema_version: SCHEMA_VERSION,

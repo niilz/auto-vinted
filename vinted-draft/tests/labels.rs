@@ -1,4 +1,7 @@
+mod common;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
+use common::mock_client;
 use image::{ImageReader, Rgb, RgbImage};
 use serde_json::{Value, json};
 use std::{
@@ -12,7 +15,6 @@ use std::{
     thread,
     time::Duration,
 };
-use typesafe::{Client, RetryPolicy};
 use vinted_draft::labels::{LabelDetectConfig, analyze_brand_and_size};
 
 fn temp_dir(prefix: &str) -> tempfile::TempDir {
@@ -26,15 +28,6 @@ fn temp_dir(prefix: &str) -> tempfile::TempDir {
 
 fn write_photo(path: &Path, w: u32, h: u32, rgb: [u8; 3]) {
     RgbImage::from_fn(w, h, |_, _| Rgb(rgb)).save(path).unwrap();
-}
-
-fn mock_client(server: &tiny_http::Server) -> typesafe::blocking::Client {
-    Client::builder()
-        .base_url(format!("http://{}", server.server_addr()))
-        .api_key("offline-only")
-        .retry(RetryPolicy::none())
-        .build_blocking()
-        .unwrap()
 }
 
 fn respond(req: tiny_http::Request, answers: Value) {

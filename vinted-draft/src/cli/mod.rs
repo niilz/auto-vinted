@@ -7,7 +7,7 @@ use std::{
 };
 use vinted_draft::analysis::Analysis;
 use vinted_draft::attributes::{
-    AttributeBridge, AttributeRequest, BRAND_TRIGGER_TESTID, JevColorChooser, SIZE_TRIGGER_TESTID,
+    AttributeRequest, BRAND_TRIGGER_TESTID, JevColorChooser, SIZE_TRIGGER_TESTID,
     apply_attributes_to_bridge, extract_brand_options, extract_size_options,
 };
 use vinted_draft::bridge::{
@@ -33,7 +33,7 @@ use vinted_draft::measure::{
     provider::{JevMeasurementProvider, MeasurementProvider},
 };
 use vinted_draft::workflow::{
-    BridgeAdapter, DraftWorkflowRequest, GridExportContext, LabelResolver, LiveWorkflowBridge,
+    DraftWorkflowRequest, GridExportContext, LabelResolver, LiveWorkflowBridge, WorkflowBridge,
     WorkflowHooks, run_draft_workflow, select_package_size_on_bridge,
 };
 

@@ -1,7 +1,9 @@
+mod common;
+
+use common::QueueBridge;
 use image::{Rgb, RgbImage};
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
     fs,
     path::PathBuf,
     sync::{
@@ -13,59 +15,13 @@ use std::{
 };
 use typesafe::{Client, RetryPolicy};
 use vinted_draft::attributes::{
-    AttributeBridge, AttributeRequest, ColorChooser, ColorPick, ConditionChooser, ConditionPick,
-    DomOption, JevColorChooser, JevConditionChooser, apply_attributes_to_bridge,
-    extract_brand_options, extract_color_options, extract_condition_options, extract_size_options,
+    AttributeRequest, ColorChooser, ColorPick, ConditionChooser, ConditionPick, DomOption,
+    JevColorChooser, JevConditionChooser, apply_attributes_to_bridge, extract_brand_options,
+    extract_color_options, extract_condition_options, extract_size_options,
 };
 use vinted_draft::bridge::DomSnapshot;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
-
-struct FakeAttrBridge {
-    states: VecDeque<DomSnapshot>,
-    actions: Vec<String>,
-}
-
-impl FakeAttrBridge {
-    fn new(states: Vec<DomSnapshot>) -> Self {
-        Self {
-            states: states.into(),
-            actions: Vec::new(),
-        }
-    }
-}
-
-impl AttributeBridge for FakeAttrBridge {
-    fn inspect(&mut self, _note: &str) -> Result<DomSnapshot, Error> {
-        self.states
-            .pop_front()
-            .ok_or_else(|| "Keine weiteren FakeAttrBridge-Snapshots".into())
-    }
-
-    fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error> {
-        self.actions.push(format!("click:{target}"));
-        self.states
-            .front()
-            .cloned()
-            .ok_or_else(|| "Kein Snapshot nach Klick".into())
-    }
-
-    fn set_text(&mut self, target: &str, value: &str) -> Result<DomSnapshot, Error> {
-        self.actions.push(format!("text:{target}={value}"));
-        self.states
-            .front()
-            .cloned()
-            .ok_or_else(|| "Kein Snapshot nach Texteingabe".into())
-    }
-
-    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error> {
-        self.actions.push(format!("key:{key}"));
-        self.states
-            .front()
-            .cloned()
-            .ok_or_else(|| "Kein Snapshot nach Taste".into())
-    }
-}
 
 struct FakeColorChooser(Vec<ColorPick>);
 
@@ -203,7 +159,7 @@ fn applies_brand_size_condition_and_colors_with_verification_and_leaves_omitted_
         json!([]),
     );
 
-    let mut bridge = FakeAttrBridge::new(vec![
+    let mut bridge = QueueBridge::new(vec![
         closed_start,
         brand_open,
         brand_filtered,
@@ -363,7 +319,7 @@ fn applies_condition_chooser_with_auto_reopen_after_focus_loss() {
     );
 
     // Simulate Radix popover auto-closing during Jev call, then reopening cleanly.
-    let mut bridge = FakeAttrBridge::new(vec![
+    let mut bridge = QueueBridge::new(vec![
         closed_start.clone(),
         cond_open.clone(),
         closed_start,

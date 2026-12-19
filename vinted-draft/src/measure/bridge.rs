@@ -3,9 +3,9 @@
 //! `MeasureReport` or explicit map, verify every value in the live DOM, and
 //! report any missing required measurements without guessing.
 
-use crate::attributes::AttributeBridge;
 use crate::bridge::DomSnapshot;
 use crate::measure::MeasurementReport;
+use crate::workflow::WorkflowBridge;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -191,7 +191,7 @@ fn lookup_measurement_cm(field: &MeasurementField, values: &BTreeMap<String, f64
 /// rounded to whole centimeters (matching Vinted's input hint), verify each
 /// entered value in the DOM, and report any unmeasured required fields.
 pub fn apply_measurements_to_bridge(
-    bridge: &mut dyn AttributeBridge,
+    bridge: &mut dyn WorkflowBridge,
     values: &BTreeMap<String, f64>,
 ) -> Result<MeasurementApplyReport, Error> {
     let mut current = bridge.inspect("auto-measurements-start")?;

@@ -6,6 +6,7 @@ use crate::analysis::MODEL;
 use crate::bridge::DomSnapshot;
 use crate::images::{crop_label_jpeg, prepare_upload_jpeg};
 use crate::usage::SendOnce;
+use crate::workflow::WorkflowBridge;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -461,14 +462,6 @@ fn evaluate_material_batches(
     Ok((readable, readable_prob, selected, uncertain))
 }
 
-/// Minimal browser bridge interface for opening, toggling, and verifying
-/// Vinted material checkboxes.
-pub trait MaterialBridge {
-    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error>;
-    fn click_id(&mut self, target_id: &str) -> Result<DomSnapshot, Error>;
-    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error>;
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MaterialApplyReport {
     pub analysis: MaterialAnalysis,
@@ -481,7 +474,7 @@ pub struct MaterialApplyReport {
 /// against the live checkbox options, click each unchecked target, verify
 /// `checked == true` in the live DOM, and close the dropdown cleanly.
 pub fn apply_materials_to_bridge<F>(
-    bridge: &mut dyn MaterialBridge,
+    bridge: &mut dyn WorkflowBridge,
     mut resolve: F,
 ) -> Result<MaterialApplyReport, Error>
 where

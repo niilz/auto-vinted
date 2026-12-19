@@ -6,6 +6,7 @@ use crate::analysis::MODEL;
 use crate::bridge::DomSnapshot;
 use crate::category::verify_category_step;
 use crate::usage::SendOnce;
+use crate::workflow::WorkflowBridge;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use typesafe::{Choice, Noul, Questions, json};
@@ -63,12 +64,6 @@ impl Default for CategoryTreeConfig {
             max_depth: DEFAULT_MAX_DEPTH,
         }
     }
-}
-
-/// Minimal browser bridge interface required to walk Vinted's live category menu.
-pub trait CategoryBridge {
-    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error>;
-    fn click_id(&mut self, target_id: &str) -> Result<DomSnapshot, Error>;
 }
 
 /// Decision oracle selecting one label from the currently visible Vinted options.
@@ -218,7 +213,7 @@ fn leaf_is_selected(dom: &DomSnapshot, label: &str) -> bool {
 /// Walk Vinted's live category tree from the deterministic `root_category` down
 /// to a confirmed leaf category using `chooser` for every subsequent level.
 pub fn select_category_tree(
-    bridge: &mut dyn CategoryBridge,
+    bridge: &mut dyn WorkflowBridge,
     chooser: &mut dyn CategoryChooser,
     config: &CategoryTreeConfig,
 ) -> Result<CategorySelectionReport, Error> {

@@ -4,18 +4,16 @@
 
 use crate::analysis::MODEL;
 use crate::attributes::{
-    self, AttributeApplyReport, AttributeBridge, BRAND_TRIGGER_TESTID, ColorChooser,
-    ConditionChooser, SIZE_TRIGGER_TESTID, extract_brand_options, extract_size_options,
+    self, AttributeApplyReport, BRAND_TRIGGER_TESTID, ColorChooser, ConditionChooser,
+    SIZE_TRIGGER_TESTID, extract_brand_options, extract_size_options,
 };
 use crate::bridge::{BridgeClient, BrowserCommand, DomSnapshot};
 use crate::category_tree::{
-    CategoryBridge, CategoryChooser, CategorySelectionReport, CategoryTreeConfig,
-    select_category_tree,
+    CategoryChooser, CategorySelectionReport, CategoryTreeConfig, select_category_tree,
 };
 use crate::labels::BrandSizeReport;
 use crate::materials::{
-    MaterialAnalysis, MaterialApplyReport, MaterialBridge, MaterialOption,
-    apply_materials_to_bridge,
+    MaterialAnalysis, MaterialApplyReport, MaterialOption, apply_materials_to_bridge,
 };
 use crate::measure::bridge::{
     MEASUREMENT_GUIDE_CLOSE_TEXT, MEASUREMENT_GUIDE_LINK_TEXT, MeasurementApplyReport,
@@ -225,14 +223,20 @@ pub trait WorkflowBridge {
     fn try_click_text(&mut self, _target: &str) -> Option<DomSnapshot> {
         None
     }
-    fn set_text(&mut self, target: &str, value: &str) -> Result<DomSnapshot, Error>;
-    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error>;
-    fn attach_photo(&mut self, path: &Path) -> Result<DomSnapshot, Error>;
+    fn set_text(&mut self, _target: &str, _value: &str) -> Result<DomSnapshot, Error> {
+        Err("set_text nicht unterstützt".into())
+    }
+    fn press_key(&mut self, _key: &str) -> Result<DomSnapshot, Error> {
+        Err("press_key nicht unterstützt".into())
+    }
+    fn attach_photo(&mut self, _path: &Path) -> Result<DomSnapshot, Error> {
+        Err("attach_photo nicht unterstützt".into())
+    }
 }
 
 mod browser;
 mod discovery;
-pub use browser::{BridgeAdapter, LiveWorkflowBridge};
+pub use browser::LiveWorkflowBridge;
 pub use discovery::{OpenField, discover_fields};
 
 impl Steps {
@@ -672,7 +676,7 @@ where
             ..CategoryTreeConfig::default()
         };
         let selected = steps.attempt(bridge, "Kategorie", |b| {
-            let cat = select_category_tree(&mut BridgeAdapter(b), chooser, &cfg)?;
+            let cat = select_category_tree(b, chooser, &cfg)?;
             if !cat.leaf_confirmed {
                 return Err("Kategorie nicht bestätigt".into());
             }
@@ -694,7 +698,7 @@ where
     }
     let materials = if category_ready && let Some(resolve) = material_resolver.as_mut() {
         let applied = steps.attempt(bridge, "Material", |b| {
-            apply_materials_to_bridge(&mut BridgeAdapter(b), resolve)
+            apply_materials_to_bridge(b, resolve)
         })?;
         if let Some(mat) = &applied {
             warnings.extend(mat.analysis.warnings.clone());
@@ -744,35 +748,28 @@ where
         let mut notes = Vec::new();
         let brand = match effective_brand {
             Some(brand) => steps.attempt(bridge, "Marke", |b| {
-                attributes::apply_brand(&mut BridgeAdapter(b), &initial, &brand)
+                attributes::apply_brand(b, &initial, &brand)
             })?,
             None => None,
         };
         let size = match effective_size {
-            Some(size) => steps.attempt(bridge, "Größe", |b| {
-                attributes::apply_size(&mut BridgeAdapter(b), &size)
-            })?,
+            Some(size) => steps.attempt(bridge, "Größe", |b| attributes::apply_size(b, &size))?,
             None => None,
         };
         let condition = match (&request.condition, hooks.condition_chooser) {
-            (Some(value), _) => steps.attempt(bridge, "Zustand", |b| {
-                attributes::apply_condition(&mut BridgeAdapter(b), value)
-            })?,
+            (Some(value), _) => {
+                steps.attempt(bridge, "Zustand", |b| attributes::apply_condition(b, value))?
+            }
             (None, Some(chooser)) => steps.attempt(bridge, "Zustand", |b| {
-                attributes::apply_condition_with_chooser(
-                    &mut BridgeAdapter(b),
-                    chooser,
-                    &mut notes,
-                )?
-                .ok_or_else(|| "Keine Auswahl".into())
+                attributes::apply_condition_with_chooser(b, chooser, &mut notes)?
+                    .ok_or_else(|| "Keine Auswahl".into())
             })?,
             _ => None,
         };
         let colors = if let Some(chooser) = hooks.color_chooser {
             steps
                 .attempt(bridge, "Farbe", |b| {
-                    let choices =
-                        attributes::apply_colors(&mut BridgeAdapter(b), chooser, &mut notes)?;
+                    let choices = attributes::apply_colors(b, chooser, &mut notes)?;
                     if choices.is_empty() {
                         return Err("Keine Auswahl".into());
                     }
@@ -842,7 +839,7 @@ where
 
     let measurements = if !resolved_measurements.is_empty() {
         let applied = steps.attempt(bridge, "Maße", |b| {
-            apply_measurements_to_bridge(&mut BridgeAdapter(b), &resolved_measurements)
+            apply_measurements_to_bridge(b, &resolved_measurements)
         })?;
         if let Some(meas) = &applied {
             warnings.extend(meas.warnings.clone());

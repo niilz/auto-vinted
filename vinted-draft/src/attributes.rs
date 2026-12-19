@@ -7,6 +7,7 @@
 use crate::analysis::MODEL;
 use crate::bridge::DomSnapshot;
 use crate::usage::SendOnce;
+use crate::workflow::WorkflowBridge;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, time::Duration};
 use typesafe::{Choice, Noul, Questions, json};
@@ -58,13 +59,6 @@ pub struct AttributeApplyReport {
     pub colors: Vec<String>,
     pub skipped: Vec<String>,
     pub warnings: Vec<String>,
-}
-
-pub trait AttributeBridge {
-    fn inspect(&mut self, note: &str) -> Result<DomSnapshot, Error>;
-    fn click_id(&mut self, target: &str) -> Result<DomSnapshot, Error>;
-    fn set_text(&mut self, target: &str, value: &str) -> Result<DomSnapshot, Error>;
-    fn press_key(&mut self, key: &str) -> Result<DomSnapshot, Error>;
 }
 
 pub trait ColorChooser {
@@ -337,7 +331,7 @@ fn find_unique_ci<'a>(options: &'a [DomOption], wanted: &str) -> Result<&'a DomO
 }
 
 pub(crate) fn apply_brand(
-    bridge: &mut dyn AttributeBridge,
+    bridge: &mut dyn WorkflowBridge,
     initial: &DomSnapshot,
     brand: &str,
 ) -> Result<String, Error> {
@@ -384,7 +378,7 @@ pub(crate) fn apply_brand(
     Ok(chosen.label)
 }
 
-pub(crate) fn apply_size(bridge: &mut dyn AttributeBridge, size: &str) -> Result<String, Error> {
+pub(crate) fn apply_size(bridge: &mut dyn WorkflowBridge, size: &str) -> Result<String, Error> {
     let _ = bridge.click_id(SIZE_TRIGGER_TESTID)?;
     let opened = bridge.inspect("attr-size-open")?;
     opened.ensure_no_vinted_error()?;
@@ -415,7 +409,7 @@ pub(crate) fn apply_size(bridge: &mut dyn AttributeBridge, size: &str) -> Result
 }
 
 pub(crate) fn apply_condition(
-    bridge: &mut dyn AttributeBridge,
+    bridge: &mut dyn WorkflowBridge,
     condition: &str,
 ) -> Result<String, Error> {
     let _ = bridge.click_id(CONDITION_TRIGGER_TESTID)?;
@@ -438,7 +432,7 @@ pub(crate) fn apply_condition(
 }
 
 pub(crate) fn apply_colors(
-    bridge: &mut dyn AttributeBridge,
+    bridge: &mut dyn WorkflowBridge,
     chooser: &mut dyn ColorChooser,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<String>, Error> {
@@ -511,7 +505,7 @@ pub(crate) fn apply_colors(
 }
 
 pub(crate) fn apply_condition_with_chooser(
-    bridge: &mut dyn AttributeBridge,
+    bridge: &mut dyn WorkflowBridge,
     chooser: &mut dyn ConditionChooser,
     warnings: &mut Vec<String>,
 ) -> Result<Option<String>, Error> {
@@ -569,7 +563,7 @@ pub(crate) fn apply_condition_with_chooser(
 /// Apply requested brand/size/condition and optional Jev-detected colors/condition
 /// to the live Vinted form, verifying every state change and leaving omitted fields open.
 pub fn apply_attributes_to_bridge(
-    bridge: &mut dyn AttributeBridge,
+    bridge: &mut dyn WorkflowBridge,
     color_chooser: Option<&mut dyn ColorChooser>,
     condition_chooser: Option<&mut dyn ConditionChooser>,
     request: &AttributeRequest,

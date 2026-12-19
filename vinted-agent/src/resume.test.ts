@@ -1,0 +1,66 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { DraftBinding, photoRefs } from "./resume.js";
+const dom = {
+  url: "https://www.vinted.de/items/new",
+  buttons: [
+    { data_testid: "media-select-grid-delete-button-0", photo_ref: "first" },
+  ],
+};
+test("resume binds to the same bridge, caller-granted overview and live thumbnails", (t) => {
+  const root = fs.mkdtempSync(path.resolve("../tmp/restore-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, "draft-test");
+  fs.mkdirSync(dir);
+  const photo = path.join(root, "overview");
+  fs.writeFileSync(photo, "test");
+  const binding = new DraftBinding(root);
+  binding.begin(dir, [photo], dom, 1, "paired", "18");
+  assert.throws(() => binding.check({ ...dom, buttons: [] }));
+  assert.throws(() =>
+    binding.check({ ...dom, url: "https://www.vinted.de/items/1" }),
+  );
+  assert.throws(() =>
+    binding.check({
+      ...dom,
+      buttons: [{ ...dom.buttons[0], photo_ref: "other" }],
+    }),
+  );
+  assert.throws(() =>
+    binding.check({
+      ...dom,
+      buttons: [...dom.buttons, { label: "Seite neu laden" }],
+    }),
+  );
+  assert.throws(() =>
+    DraftBinding.restore(root, "../draft-test", [photo], "paired"),
+  );
+  assert.throws(() =>
+    DraftBinding.restore(root, "draft-test", [photo], "restarted"),
+  );
+  assert.throws(() => DraftBinding.restore(root, "draft-test", [], "paired"));
+  assert.throws(
+    () => DraftBinding.restore(root, "draft-test", [photo], "paired"),
+    /aktiv/,
+  );
+  binding.release();
+  const restored = DraftBinding.restore(root, "draft-test", [photo], "paired");
+  assert.equal(restored.runId, binding.runId);
+  assert.equal(restored.price, "18");
+  restored.check(dom);
+  restored.release();
+  fs.appendFileSync(photo, "edit");
+  assert.throws(() =>
+    DraftBinding.restore(root, "draft-test", [photo], "paired"),
+  );
+});
+test("reject missing thumbnail proof, even with a matching photo count", () => {
+  assert.throws(() =>
+    photoRefs({
+      ...dom,
+      buttons: [{ data_testid: "media-select-grid-delete-button-0" }],
+    }),
+  );
+});

@@ -13,10 +13,16 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createOAuthModels } from "./auth.js";
 import { Review } from "./review.js";
-import { createVintedExtension } from "./vinted-extension.js";
+import {
+  createVintedExtension,
+  defaultRunner,
+  formatRunOutput,
+} from "./vinted-extension.js";
+import { DraftBinding, pairing } from "./resume.js";
 
 interface CliOptions {
   dbPath?: string;
+  resume?: string;
   provider: string;
   modelId: string;
   thinking: ModelThinkingLevel;
@@ -36,7 +42,10 @@ function parseArgs(argv: string[]): CliOptions {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--db" && argv[i + 1]) {
+    if (arg === "--resume") {
+      if (!argv[i + 1]) throw new Error("Entwurfskennung fehlt");
+      opts.resume = argv[++i];
+    } else if (arg === "--db" && argv[i + 1]) {
       opts.dbPath = path.resolve(argv[++i]);
     } else if (arg === "--provider" && argv[i + 1]) {
       opts.provider = argv[++i];
@@ -52,7 +61,7 @@ function parseArgs(argv: string[]): CliOptions {
       opts.prompt = argv[++i];
     } else if (arg === "-h" || arg === "--help") {
       console.log(
-        `Usage: ./scripts/run-agent.sh [--photo PFAD ...] [--price EUR] [--db PFAD.sqlite] [--provider openai] [--model gpt-6.2-sol] [--thinking medium] [--prompt "..."]`,
+        `Usage: ./scripts/run-agent.sh [--photo PFAD ...] [--price EUR] [--resume draft-ID] [--db PFAD.sqlite] [--provider openai] [--model gpt-6.2-sol] [--thinking medium] [--prompt "..."]`,
       );
       process.exit(0);
     }
@@ -77,9 +86,36 @@ async function main(): Promise<void> {
   const context = BACKGROUND_CONTEXT;
 
   const models = createOAuthModels();
+  const drafts = path.join(repoRoot, "tmp/drafts");
+  const bridge = pairing();
+  const binding = opts.resume
+    ? DraftBinding.restore(drafts, opts.resume, opts.photos, bridge)
+    : new DraftBinding(drafts);
+  process.once("exit", () => binding.release());
+  const run = defaultRunner(
+    path.join(repoRoot, "vinted-draft/target/debug/vinted-draft"),
+    logStep,
+    undefined,
+    binding.runId,
+    bridge,
+  );
+  if (opts.resume) {
+    const before = JSON.parse(
+      formatRunOutput(
+        await run(
+          ["bridge-exec", "inspect"],
+          path.join(repoRoot, "vinted-draft"),
+        ),
+      ),
+    );
+    binding.check(before.snapshot);
+    opts.price ??= binding.price;
+  }
   const review = new Review(opts.price);
   const vintedExt = createVintedExtension({
     review,
+    binding,
+    runner: run,
     price: opts.price,
     photos: opts.photos,
     repoRoot,
@@ -185,7 +221,10 @@ async function main(): Promise<void> {
     console.log("Beenden jederzeit mit 'exit' oder 'quit' am Prompt.");
     if (opts.photos.length > 0 || opts.prompt) {
       const initial = [
-        opts.prompt ?? "Bitte erstelle einen Vinted-Entwurf für diese Fotos:",
+        opts.prompt ??
+          (opts.resume
+            ? "Setze das bestätigte Formular fort. Zuerst inspizieren, nur offene Felder bearbeiten. Kein create oder Foto-Upload."
+            : "Bitte erstelle einen Vinted-Entwurf für diese Fotos:"),
         ...opts.photos.map((_, i) => `- photo-${i + 1}`),
         opts.price ? `Wunschpreis: ${opts.price} €` : "",
       ]
@@ -200,6 +239,7 @@ async function main(): Promise<void> {
       await runTurn(line);
     }
   } finally {
+    binding.release();
     await watch.stop();
     rl.close();
     await harness.close(context);

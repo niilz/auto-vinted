@@ -223,6 +223,8 @@
 
   // Anonymous controls get a tab-local handle. A replacement DOM node must not
   // inherit an earlier choice merely because it occupies the same position.
+  // A thumbnail node is proof of continuity only, never a click capability.
+  const photoRefs = new WeakMap();
   const handles = new WeakMap();
   const visibleControls = new Map();
   let sequence = 0;
@@ -419,7 +421,13 @@
           if (id && /^[a-zA-Z0-9_-]{1,100}$/.test(id)) contextIds.push(id);
         }
       }
+      if (
+        /^media-select-grid-delete-button-\d+$/.test(testId) &&
+        !photoRefs.has(el)
+      )
+        photoRefs.set(el, crypto.randomUUID());
       buttons.push({
+        photo_ref: photoRefs.get(el),
         label,
         context_testids: contextIds,
         id: el.getAttribute("id"),

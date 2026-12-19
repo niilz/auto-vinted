@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import os from "node:os";
+import { DraftBinding, pairing } from "./resume.js";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -31,6 +31,7 @@ export interface VintedExtensionOptions {
   repoRoot: string;
   photos?: readonly string[];
   price?: string;
+  binding?: DraftBinding;
   review?: Review;
   /** Trusted parent of Rust-created draft directories (defaults to `<repoRoot>/tmp/drafts`). */
   workDir?: string;
@@ -85,20 +86,17 @@ export function defaultRunner(
   binaryPath: string,
   onProgress?: (message: string) => void,
   limits = { timeout: 300_000, maxBytes: 8 * 1024 * 1024 },
+  runId: string = randomUUID(),
+  expectedPairing?: string,
 ): VintedCliRunner {
-  const runId = randomUUID();
-  let pairedFile: string | undefined;
+  let pairedFile = expectedPairing;
   return (args, cwd) =>
     new Promise((resolve, reject) => {
       // A restarted bridge represents a different tab, even if its port is unchanged.
       if (args[0] === "create" || args[0] === "bridge-exec") {
-        const info = fs.lstatSync(
-          path.join(os.homedir(), ".local/state/auto-vinted/bridge.token"),
-          { bigint: true },
-        );
-        const current = `${info.dev}:${info.ino}:${info.ctimeNs}`;
+        const current = pairing();
         pairedFile ??= current;
-        if (!info.isFile() || pairedFile !== current)
+        if (pairedFile !== current)
           throw new Error("Bridge gewechselt. Agent neu starten.");
       }
       const child = spawn(binaryPath, [...args], {
@@ -201,7 +199,19 @@ export function createVintedExtension(
   const binaryPath =
     options.binaryPath ??
     path.join(vintedDraftDir, "target", "debug", "vinted-draft");
-  const run = options.runner ?? defaultRunner(binaryPath, options.onProgress);
+  const { binding } = options;
+  const runner =
+    options.runner ??
+    defaultRunner(binaryPath, options.onProgress, undefined, binding?.runId);
+  const inspect = async () =>
+    JSON.parse(
+      formatRunOutput(await runner(["bridge-exec", "inspect"], vintedDraftDir)),
+    ).snapshot;
+  const run: VintedCliRunner = async (args, cwd) => {
+    if (binding?.dir && args[0] === "bridge-exec" && args[1] !== "inspect")
+      binding.check(await inspect());
+    return runner(args, cwd);
+  };
 
   const skillDraft = readSkillIfPresent(
     repoRoot,
@@ -221,8 +231,29 @@ export function createVintedExtension(
     }),
   );
   let pending: { overview: string; analysis: string; dir: string } | undefined;
-  let started = false;
-  let editable = false;
+  let started = !!binding?.dir;
+  let editable = started;
+  const restoredGrids: string[] = [];
+  if (
+    binding?.dir &&
+    JSON.parse(
+      fs.readFileSync(path.join(binding.dir, "state.json"), "utf8"),
+    ) === "awaiting_measurements"
+  ) {
+    const dir = binding.dir;
+    const folder = path.join(dir, "measurement");
+    if (fs.realpathSync(folder) !== folder)
+      throw new Error("Fremdes Messverzeichnis");
+    for (const name of fs.readdirSync(folder).sort()) {
+      if (/^grid-(garment|ruler-(left|right|top|bottom))\.png$/.test(name))
+        restoredGrids.push(`${photos.grid(path.join(folder, name))}: ${name}`);
+    }
+    pending = {
+      overview: photos.original("photo-1"),
+      analysis: path.join(dir, "analysis.json"),
+      dir,
+    };
+  }
   function requireCurrentDraft() {
     if (!editable)
       throw new Error("Kein von diesem Agenten vorbereitetes Formular");
@@ -350,6 +381,19 @@ export function createVintedExtension(
       const report = JSON.parse(
         formatRunOutput(await run(cliArgs, vintedDraftDir)),
       );
+      if (binding) {
+        binding.begin(
+          report.session_dir,
+          files,
+          await inspect(),
+          report.photos_uploaded,
+          pairing(),
+          options.price,
+        );
+        options.onProgress?.(
+          `Sitzung: ${path.basename(report.session_dir)} – mit --resume und denselben Fotos fortsetzbar`,
+        );
+      }
       const measurement = report.pending_measurements;
       if (measurement) {
         const dir = fs.realpathSync(report.session_dir);
@@ -542,6 +586,9 @@ export function createVintedExtension(
     "WICHTIG – Abschlussformat: Beginne deine Abschlussmeldung IMMER mit einer klaren Statuszeile: `✅ FERTIG – Entwurf vollständig ausgefüllt (bereit zur Prüfung in Firefox)` oder `⚠️ UNVOLLSTÄNDIG – bitte folgende Punkte prüfen`, gefolgt von einer kurzen Liste aller eingetragenen Felder und dem Pfad zum Kontrollbild.",
     skillDraft,
     skillDesc,
+    binding?.dir
+      ? "Fortsetzung ohne create. Aktuelle Gitter: " + restoredGrids.join(", ")
+      : "",
   ].filter(Boolean);
 
   return defineExtension({

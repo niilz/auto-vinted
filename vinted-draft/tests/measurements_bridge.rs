@@ -161,3 +161,30 @@ fn extracts_measurement_guide_instructions_and_modal_images() {
     );
     assert_eq!(guide.images[0].alt, "Messanleitung");
 }
+
+#[test]
+fn extracts_live_vinted_measurements_guide_modal_shape() {
+    let modal_dom: DomSnapshot = serde_json::from_value(json!({
+        "url": "https://www.vinted.de/items/new",
+        "title": "Artikel verkaufen | Vinted",
+        "captured_at": "2026-12-19T16:59:00Z",
+        "open_options": [
+            {"text": "Schulterweite: Miss die Weite von Schulternaht zu Schulternaht an der Rückseite des Artikels."},
+            {"text": "Länge: Miss deinen Artikel vom oberen Ende des Halsausschnitts bis zum unteren Saum."}
+        ],
+        "buttons": [
+            {"label": "Fertig"}
+        ],
+        "modal_images": [
+            {"src": "https://marketplace-web-assets.vinted.com/_next/static/media/measurement-width.166iuxnui0yig.png", "alt": "Schulterweite"},
+            {"src": "https://marketplace-web-assets.vinted.com/_next/static/media/measurement-length.3_p-poxejvyoj.png", "alt": "Länge"}
+        ]
+    }))
+    .unwrap();
+
+    let guide = extract_measurement_guide(&modal_dom);
+    assert_eq!(guide.instructions.len(), 2);
+    assert_eq!(guide.images.len(), 2);
+    assert_eq!(guide.images[0].alt, "Schulterweite");
+    assert_eq!(guide.images[1].alt, "Länge");
+}

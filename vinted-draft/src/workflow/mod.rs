@@ -16,9 +16,9 @@ use crate::materials::{
     MaterialAnalysis, MaterialApplyReport, MaterialOption, apply_materials_to_bridge,
 };
 use crate::measure::bridge::{
-    MEASUREMENT_GUIDE_CLOSE_TEXT, MEASUREMENT_GUIDE_LINK_TEXT, MeasurementApplyReport,
-    MeasurementField, MeasurementGuide, apply_measurements_to_bridge, extract_measurement_fields,
-    extract_measurement_guide,
+    MEASUREMENT_GUIDE_CLOSE_TEXT, MEASUREMENT_GUIDE_LINK_TEXT, MEASUREMENT_GUIDE_TESTID,
+    MeasurementApplyReport, MeasurementField, MeasurementGuide, apply_measurements_to_bridge,
+    extract_measurement_fields, extract_measurement_guide,
 };
 use crate::measure::grid::{GridImageArtifact, render_measurement_grids};
 use crate::measure::provider::MeasurementProvider;
@@ -537,9 +537,13 @@ fn close_open_modal(bridge: &mut dyn WorkflowBridge) {
 }
 
 fn find_button_target(dom: &DomSnapshot, label: &str) -> Option<String> {
-    let needle = label.trim().to_lowercase();
+    let needle = label.trim().trim_end_matches('.').to_lowercase();
     dom.buttons.iter().find_map(|b| {
-        let text = b["label"].as_str()?.trim().to_lowercase();
+        let text = b["label"]
+            .as_str()?
+            .trim()
+            .trim_end_matches('.')
+            .to_lowercase();
         if text != needle {
             return None;
         }
@@ -559,9 +563,19 @@ fn fetch_measurement_guide(
     bridge: &mut dyn WorkflowBridge,
     dom: &DomSnapshot,
 ) -> Option<MeasurementGuide> {
-    let opened = find_button_target(dom, MEASUREMENT_GUIDE_LINK_TEXT)
-        .and_then(|id| bridge.click_id(&id).ok())
-        .or_else(|| bridge.try_click_text(MEASUREMENT_GUIDE_LINK_TEXT));
+    let has_guide_testid = dom
+        .buttons
+        .iter()
+        .any(|b| b["data_testid"].as_str() == Some(MEASUREMENT_GUIDE_TESTID));
+    let opened = if has_guide_testid {
+        bridge.click_id(MEASUREMENT_GUIDE_TESTID).ok()
+    } else if let Some(id) = find_button_target(dom, MEASUREMENT_GUIDE_LINK_TEXT) {
+        bridge.click_id(&id).ok()
+    } else if dom.buttons.is_empty() {
+        bridge.try_click_text(MEASUREMENT_GUIDE_LINK_TEXT)
+    } else {
+        None
+    };
     opened?;
     let modal_dom = bridge.inspect("workflow-measurement-guide").ok()?;
     let guide = extract_measurement_guide(&modal_dom);

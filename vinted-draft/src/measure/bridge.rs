@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
+pub const MEASUREMENT_GUIDE_TESTID: &str = "measurements-guide";
 pub const MEASUREMENT_GUIDE_LINK_TEXT: &str = "Ratgeber zum Ausmessen";
 pub const MEASUREMENT_GUIDE_CLOSE_TEXT: &str = "Fertig";
 

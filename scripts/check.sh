@@ -27,4 +27,5 @@ fi
 )
 npm --prefix vinted-agent run format:check
 npm --prefix vinted-agent test
+./vinted-agent/node_modules/.bin/tsc -p vinted-bridge/tsconfig.json
 node --test vinted-bridge/*.test.js

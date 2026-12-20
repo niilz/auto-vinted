@@ -20,6 +20,6 @@ Benötigt werden aktuelles stabiles Rust, Node.js 24 oder neuer, Firefox mit Vio
 
 - [TypeScript-Agent](vinted-agent/README.md): Artikeltexte, Bildbetrachtung und Rückfragen. Verwendet die Skills [Entwurf](.agents/skills/vinted-draft/SKILL.md) und [Beschreibung](.agents/skills/vinted-beschreibungen/SKILL.md).
 - [Rust-CLI](vinted-draft/README.md): Bildaufbereitung, Jev, Kategorieauswahl, Maßberechnung und Formularsteuerung.
-- [Architektur](vinted-draft/ARCHITEKTUR.md) · [Ablauf](sequence-diagram.txt) · [Sicherheit und Grenzen](docs/security.md) · [Prüfungen und Betrieb](docs/checks.md).
+- [Architektur](vinted-draft/ARCHITEKTUR.md) · [Ablauf](docs/sequence-diagram.md) · [Sicherheit und Grenzen](docs/security.md) · [Prüfungen und Betrieb](docs/checks.md).
 
 Für einen reinen Beschreibungstext in Pi reicht `/skill:vinted-beschreibungen` mit den Artikeldaten. Die eingeschränkten Tool-Rechte gelten nur im dedizierten `vinted-agent`, nicht in einem allgemeinen Coding-Agenten.

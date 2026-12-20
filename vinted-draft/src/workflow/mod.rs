@@ -551,7 +551,6 @@ fn find_button_target(dom: &DomSnapshot, label: &str) -> Option<String> {
             .as_str()
             .filter(|s| !s.is_empty())
             .or_else(|| b["id"].as_str().filter(|s| !s.is_empty()))
-            .or_else(|| b["handle"].as_str().filter(|s| !s.is_empty()))
             .map(str::to_owned)
     })
 }

@@ -1,10 +1,20 @@
-//! All CLI commands use this transport. The smaller traits also work with offline fakes.
+//! Live `WorkflowBridge` implementation backed by `BridgeClient`.
 use super::*;
+use crate::bridge::{BridgeExecError, CommandOutcome};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BridgeState {
+    /// Ready to accept and dispatch the next browser command.
+    Ready,
+    /// A dispatched command lost transport/acknowledgement or hit a Vinted error
+    /// banner; no further mutations may be sent in this process.
+    Interrupted,
+}
 
 pub struct LiveWorkflowBridge<'a> {
     client: &'a BridgeClient,
     timeout: Duration,
-    paused: bool,
+    state: BridgeState,
 }
 
 impl<'a> LiveWorkflowBridge<'a> {
@@ -12,29 +22,51 @@ impl<'a> LiveWorkflowBridge<'a> {
         Self {
             client,
             timeout,
-            paused: false,
+            state: BridgeState::Ready,
         }
     }
 
-    fn exec_checked(&mut self, cmd: &BrowserCommand) -> Result<DomSnapshot, Error> {
-        // Missing acknowledgements are not field rejections. Even callers that
-        // ignore optional guide failures must never send another mutation.
-        if self.paused {
+    fn run_checked(
+        &mut self,
+        call: impl FnOnce(&BridgeClient, Duration) -> Result<CommandOutcome, Error>,
+        unconfirmed_err: impl FnOnce(String) -> Error,
+    ) -> Result<DomSnapshot, Error> {
+        if self.state != BridgeState::Ready {
             return Err(WorkflowError::Interrupted.into());
         }
-        self.paused = true;
-        let outcome = self
-            .client
-            .exec(cmd, self.timeout)
-            .map_err(|_| WorkflowError::Interrupted)?;
-        let dom = outcome.snapshot.ok_or(WorkflowError::Interrupted)?;
+        // Fail closed by default; only return to Ready if the command was
+        // rejected before enqueueing (browser untouched) or completed cleanly.
+        self.state = BridgeState::Interrupted;
+        let outcome = match call(self.client, self.timeout) {
+            Ok(outcome) => outcome,
+            Err(err)
+                if matches!(
+                    err.downcast_ref::<BridgeExecError>(),
+                    Some(BridgeExecError::RejectedBeforeEnqueue(_))
+                ) =>
+            {
+                self.state = BridgeState::Ready;
+                return Err(err);
+            }
+            Err(_) => return Err(WorkflowError::Interrupted.into()),
+        };
+        let Some(dom) = outcome.snapshot else {
+            return Err(WorkflowError::Interrupted.into());
+        };
         dom.ensure_no_vinted_error()
             .map_err(|_| WorkflowError::Interrupted)?;
-        self.paused = false;
+        self.state = BridgeState::Ready;
         if !outcome.ok {
-            return Err("Formularaktion nicht bestätigt".into());
+            return Err(unconfirmed_err(outcome.detail));
         }
         Ok(dom)
+    }
+
+    fn exec_checked(&mut self, cmd: &BrowserCommand) -> Result<DomSnapshot, Error> {
+        self.run_checked(
+            |client, timeout| client.exec(cmd, timeout),
+            |_| "Formularaktion nicht bestätigt".into(),
+        )
     }
 }
 
@@ -74,21 +106,9 @@ impl WorkflowBridge for LiveWorkflowBridge<'_> {
     }
 
     fn attach_photo(&mut self, path: &Path) -> Result<DomSnapshot, Error> {
-        if self.paused {
-            return Err(WorkflowError::Interrupted.into());
-        }
-        self.paused = true;
-        let outcome = self
-            .client
-            .attach_photo_file(path, self.timeout)
-            .map_err(|_| WorkflowError::Interrupted)?;
-        let dom = outcome.snapshot.ok_or(WorkflowError::Interrupted)?;
-        dom.ensure_no_vinted_error()
-            .map_err(|_| WorkflowError::Interrupted)?;
-        self.paused = false;
-        if !outcome.ok {
-            return Err(outcome.detail.into());
-        }
-        Ok(dom)
+        self.run_checked(
+            |client, timeout| client.attach_photo_file(path, timeout),
+            |detail| detail.into(),
+        )
     }
 }

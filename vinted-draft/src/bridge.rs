@@ -477,6 +477,15 @@ impl BridgeServer {
 }
 
 /// Synchronous local client used by `vinted-draft bridge-exec` to drive the open
+/// Error classification for `BridgeClient::exec` distinguishing commands
+/// rejected before entering the queue (browser untouched) from post-enqueue
+/// transport/timeout failures (browser state unknown).
+#[derive(Debug, thiserror::Error)]
+pub enum BridgeExecError {
+    #[error("{0}")]
+    RejectedBeforeEnqueue(String),
+}
+
 /// Vinted browser tab through the running `BridgeServer`.
 pub struct BridgeClient {
     host_port: SocketAddr,
@@ -492,7 +501,8 @@ impl BridgeClient {
 
     pub fn exec(&self, cmd: &BrowserCommand, timeout: Duration) -> Result<CommandOutcome, Error> {
         const SERVER_TTL_GRACE: Duration = Duration::from_secs(2);
-        validate_command(cmd)?;
+        validate_command(cmd)
+            .map_err(|msg| BridgeExecError::RejectedBeforeEnqueue(msg.to_owned()))?;
         let payload = serde_json::to_string(cmd)?;
         // Start the client clock before enqueueing and grant the server a small
         // TTL grace window so the client reports `bridge.timeout` instead of
@@ -500,6 +510,12 @@ impl BridgeClient {
         let started = Instant::now();
         let server_ttl = timeout.saturating_add(SERVER_TTL_GRACE);
         let (status, body) = self.request("POST", "/commands", Some(&payload), server_ttl)?;
+        if matches!(status, 400 | 409 | 422) {
+            return Err(BridgeExecError::RejectedBeforeEnqueue(format!(
+                "Bridge lehnte Befehl ab (HTTP {status}): {body}"
+            ))
+            .into());
+        }
         if status != 202 {
             return Err(format!("Bridge lehnte Befehl ab (HTTP {status}): {body}").into());
         }

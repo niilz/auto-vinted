@@ -497,3 +497,91 @@ fn bridge_client_reports_timeout_instead_of_404_when_userscript_does_not_reply()
     stop.store(true, std::sync::atomic::Ordering::Release);
     srv_handle.join().unwrap();
 }
+
+#[test]
+fn live_workflow_bridge_recovers_after_pre_enqueue_422_but_latches_on_timeout() {
+    use vinted_draft::bridge::DomSnapshot;
+    use vinted_draft::workflow::{LiveWorkflowBridge, WorkflowBridge, WorkflowError};
+
+    let dir = temp_out_dir("bridge-latch-");
+    let server = Arc::new(
+        BridgeServer::bind(BridgeConfig {
+            debug_snapshots: false,
+            token: TOKEN.parse().unwrap(),
+            addr: "127.0.0.1:0".into(),
+            out_dir: dir.path().to_path_buf(),
+        })
+        .unwrap(),
+    );
+    let addr = server.local_addr();
+
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_srv = Arc::clone(&stop);
+    let srv = Arc::clone(&server);
+    let srv_handle = thread::spawn(move || {
+        while !stop_srv.load(std::sync::atomic::Ordering::Acquire) {
+            srv.serve_timeout(Duration::from_millis(20)).unwrap();
+        }
+    });
+
+    // Respond to exactly one `inspect_dom` command, then exit (so a later command times out).
+    let worker_handle = thread::spawn(move || {
+        let hdr = &[("X-Vinted-Bridge", "1")];
+        loop {
+            let (status, body) = send_http(addr, "GET", "/commands/next", hdr, None);
+            if status == 200 {
+                let popped: Value = serde_json::from_str(&body).unwrap();
+                let id = popped["id"].as_u64().unwrap();
+                let snapshot: DomSnapshot = serde_json::from_value(json!({
+                    "url": "https://www.vinted.de/items/new",
+                    "title": "Artikel verkaufen | Vinted",
+                    "captured_at": "2026-12-20T11:40:00Z"
+                }))
+                .unwrap();
+                let outcome = serde_json::to_string(&CommandOutcome {
+                    id,
+                    ok: true,
+                    detail: "DOM ausgelesen (draft-v2)".into(),
+                    snapshot: Some(snapshot),
+                })
+                .unwrap();
+                let (res_status, _) =
+                    send_http(addr, "POST", "/commands/result", hdr, Some(&outcome));
+                assert_eq!(res_status, 200);
+                break;
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+    });
+
+    let client = BridgeClient::new(format!("http://{addr}"), TOKEN.parse().unwrap()).unwrap();
+    let mut live = LiveWorkflowBridge::new(&client, Duration::from_secs(2));
+
+    // 1. Pre-enqueue HTTP 422 rejection must NOT latch BridgeState::Interrupted.
+    let err = live.click_id("unlisted-guide-button").unwrap_err();
+    assert!(
+        err.downcast_ref::<WorkflowError>().is_none(),
+        "pre-enqueue 422 must not map to WorkflowError::Interrupted: {err}"
+    );
+
+    // 2. Subsequent inspect succeeds because the bridge returned to Ready.
+    let dom = live.inspect("after-422").unwrap();
+    assert!(dom.is_draft_page());
+    worker_handle.join().unwrap();
+
+    // 3. Post-enqueue timeout MUST latch BridgeState::Interrupted.
+    let mut short_live = LiveWorkflowBridge::new(&client, Duration::from_millis(120));
+    let timeout_err = short_live.inspect("will-timeout").unwrap_err();
+    assert!(matches!(
+        timeout_err.downcast_ref::<WorkflowError>(),
+        Some(WorkflowError::Interrupted)
+    ));
+    let latched_err = short_live.inspect("after-timeout").unwrap_err();
+    assert!(matches!(
+        latched_err.downcast_ref::<WorkflowError>(),
+        Some(WorkflowError::Interrupted)
+    ));
+
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    srv_handle.join().unwrap();
+}

@@ -18,10 +18,6 @@ pub struct Analysis {
     pub model: String,
     /// All coordinates refer to the full, EXIF-oriented source, not the upload thumbnail.
     pub image_size: [u32; 2],
-    #[serde(default)]
-    pub category: Option<String>,
-    #[serde(default)]
-    pub subtype: Option<String>,
     pub ruler_box: Option<[u32; 4]>,
     pub garment_box: Option<[u32; 4]>,
     pub warnings: Vec<String>,
@@ -117,8 +113,6 @@ pub fn analyze(client: &Client, photo: &Path) -> Result<Analysis, Error> {
         provider: "jev".into(),
         model: MODEL.into(),
         image_size,
-        category: None,
-        subtype: None,
         ruler_box,
         garment_box,
         warnings,

@@ -14,6 +14,11 @@ import { Review } from "./review.js";
 import { summarizeUsage } from "./usage.js";
 import { formCommand } from "./form.js";
 import { expectedText } from "./validation.js";
+import {
+  countUploadedPhotos,
+  isEmptyDraftSnapshot,
+  type DomSnapshot,
+} from "./snapshot.js";
 import { arr, num, obj, opt, str } from "@earendil-works/pi-schema";
 
 export interface CliRunResult {
@@ -208,26 +213,6 @@ function listDraftDirs(root: string): Set<string> {
   );
 }
 
-function countUploadedPhotos(dom: {
-  buttons?: { data_testid?: string }[];
-}): number {
-  return (
-    dom.buttons?.filter((b) =>
-      /^media-select-grid-delete-button-\d+$/.test(b.data_testid ?? ""),
-    ).length ?? 0
-  );
-}
-
-function isEmptyDraftSnapshot(dom: {
-  buttons?: { data_testid?: string }[];
-  inputs?: { value?: string }[];
-}): boolean {
-  const hasPhotos = countUploadedPhotos(dom) > 0;
-  const hasText =
-    dom.inputs?.some((i) => (i.value ?? "").trim().length > 0) ?? false;
-  return !hasPhotos && !hasText;
-}
-
 /**
  * Durable `pi-durable` extension exposing typed tools around the pure-Rust
  * `vinted-draft` CLI and loading the repository's Vinted skills into the
@@ -248,7 +233,7 @@ export function createVintedExtension(
   const runner =
     options.runner ??
     defaultRunner(binaryPath, options.onProgress, undefined, binding?.runId);
-  const inspect = async () =>
+  const inspect = async (): Promise<DomSnapshot> =>
     JSON.parse(
       formatRunOutput(await runner(["bridge-exec", "inspect"], vintedDraftDir)),
     ).snapshot;

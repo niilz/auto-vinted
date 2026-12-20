@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { DomControl } from "./snapshot.js";
 
 // Keep comparison evidence in the checkpoint, not a second copy of the listing text.
 function digest(text: string) {
@@ -24,16 +25,8 @@ export function expectedText(listing: {
   };
 }
 export type Expected = ReturnType<typeof expectedText>;
-interface Control {
-  id?: string;
-  data_testid?: string;
-  value?: string;
-  invalid?: boolean;
-  checked?: boolean | string;
-  selected?: boolean;
-}
 interface Observation {
-  snapshot: { fields: Control[]; buttons: Control[] };
+  snapshot: { fields: DomControl[]; buttons: DomControl[] };
   open_fields: {
     label?: string;
     target: string;

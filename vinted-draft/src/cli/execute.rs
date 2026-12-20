@@ -124,33 +124,6 @@ pub(super) fn run(connection: args::Connection, action: ExecAction) -> Result<()
         }
         ExecAction::Key { key } => client.exec(&BrowserCommand::PressKey { key }, timeout)?,
         ExecAction::Photo { path } => client.attach_photo_file(&path, timeout)?,
-        ExecAction::Category { label } => {
-            let inspect = |note: &str| -> Result<_, Error> {
-                let result =
-                    client.exec(&BrowserCommand::InspectDom { note: note.into() }, timeout)?;
-                if !result.ok {
-                    return Err(result.detail.into());
-                }
-                result.snapshot.ok_or_else(|| "DOM-Snapshot fehlt".into())
-            };
-            let before = inspect("before-category")?;
-            let id = vinted_draft::category::category_target(&before, &label)?;
-            let mut action = client.exec(
-                &BrowserCommand::Click {
-                    target: id.into(),
-                    exact: true,
-                },
-                timeout,
-            )?;
-            if !action.ok {
-                return Err(action.detail.into());
-            }
-            // Inspect again, rather than trusting a click on a text node or a stale menu.
-            let after = inspect("after-category")?;
-            vinted_draft::category::verify_category_step(&before, &after, &label)?;
-            action.snapshot = Some(after);
-            action
-        }
     };
     let mut response = serde_json::to_value(&outcome)?;
     if let Some(dom) = &outcome.snapshot {

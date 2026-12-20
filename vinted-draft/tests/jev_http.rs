@@ -1,3 +1,5 @@
+mod common;
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::{
     DynamicImage, ImageDecoder, ImageEncoder, ImageReader, Rgb, RgbImage,
@@ -107,7 +109,7 @@ fn provider_body_is_not_exposed_in_errors() {
             )
             .unwrap();
     });
-    let dir = tempfile::tempdir().unwrap();
+    let dir = common::test_tempdir("jev-http-err-");
     let photo = dir.path().join("overview.jpg");
     image::RgbImage::new(300, 300).save(&photo).unwrap();
     let err = analyze(&client, &photo).unwrap_err();

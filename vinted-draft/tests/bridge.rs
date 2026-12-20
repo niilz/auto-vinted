@@ -458,7 +458,7 @@ fn bridge_client_executes_attach_photo_and_waits_for_outcome() {
 
 #[test]
 fn bridge_client_reports_timeout_instead_of_404_when_userscript_does_not_reply() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = temp_out_dir("bridge-timeout-");
     let server = Arc::new(
         BridgeServer::bind(BridgeConfig {
             debug_snapshots: false,

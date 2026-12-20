@@ -1,3 +1,5 @@
+mod common;
+
 use std::{fs, path::Path, process::Command};
 fn preview(file: &Path) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_vinted-draft"))
@@ -8,7 +10,7 @@ fn preview(file: &Path) -> std::process::Output {
 }
 #[test]
 fn previews_are_metadata_free_and_leave_originals_untouched() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = common::test_tempdir("photos-test-");
     let file = dir.path().join("label.jpg");
     image::RgbImage::new(300, 400).save(&file).unwrap();
     let mut bytes = fs::read(&file).unwrap();
@@ -23,7 +25,7 @@ fn previews_are_metadata_free_and_leave_originals_untouched() {
 }
 #[test]
 fn oversized_and_non_images_fail_closed() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = common::test_tempdir("photos-test-");
     let file = dir.path().join("label.jpg");
     fs::write(&file, "text").unwrap();
     assert!(!preview(&file).status.success());

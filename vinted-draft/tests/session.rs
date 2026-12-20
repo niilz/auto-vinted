@@ -1,3 +1,5 @@
+mod common;
+
 use vinted_draft::session::{DraftSession, DraftState};
 #[test]
 fn checkpoints_distinguish_inflight_edits_from_verified_fields() {
@@ -17,7 +19,7 @@ fn checkpoints_distinguish_inflight_edits_from_verified_fields() {
 }
 #[test]
 fn sessions_are_private_disjoint_and_cannot_replay_an_upload() {
-    let root = tempfile::tempdir().unwrap();
+    let root = common::test_tempdir("session-private-");
     let mut first = DraftSession::create(root.path()).unwrap();
     let second = DraftSession::create(root.path()).unwrap();
     assert_ne!(first.dir(), second.dir());

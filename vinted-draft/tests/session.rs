@@ -37,3 +37,24 @@ fn sessions_are_private_disjoint_and_cannot_replay_an_upload() {
     drop(first);
     assert_eq!(std::fs::read_to_string(file).unwrap(), "\"uploading\"");
 }
+
+#[test]
+fn private_helpers_enforce_owner_only_permissions() {
+    use vinted_draft::session::{create_private_dir_all, write_private_file};
+    let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tmp");
+    std::fs::create_dir_all(&base).unwrap();
+    let root = tempfile::tempdir_in(&base).unwrap();
+    let nested = root.path().join("measurement");
+    create_private_dir_all(&nested).unwrap();
+    let file = nested.join("analysis.json");
+    write_private_file(&file, b"{\"ok\":true}").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            nested.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}

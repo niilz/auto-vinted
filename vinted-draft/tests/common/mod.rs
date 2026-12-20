@@ -1,11 +1,20 @@
 #![allow(dead_code)]
 
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use vinted_draft::bridge::DomSnapshot;
 use vinted_draft::workflow::WorkflowBridge;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
+
+pub fn test_tempdir(prefix: &str) -> tempfile::TempDir {
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tmp");
+    std::fs::create_dir_all(&base).unwrap();
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in(base)
+        .unwrap()
+}
 
 pub fn mock_client(server: &tiny_http::Server) -> typesafe::blocking::Client {
     typesafe::Client::builder()

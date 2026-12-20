@@ -133,7 +133,9 @@ test("resumed draft discovers late measurements without another upload or model-
 });
 
 test("PiAuthFileCredentialStore reads and aliases openai OAuth from auth.json", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-auth-test-"));
+  const tmpRoot = path.resolve(process.cwd(), "..", "tmp");
+  fs.mkdirSync(tmpRoot, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(tmpRoot, "pi-auth-test-"));
   try {
     const authFile = path.join(dir, "auth.json");
     fs.writeFileSync(
@@ -177,7 +179,9 @@ test("PiAuthFileCredentialStore reads and aliases openai OAuth from auth.json", 
 
 test("durable harness orchestrates vinted_create and vinted_measure_and_fill with SQLite persistence", async () => {
   const context = BACKGROUND_CONTEXT;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vinted-agent-test-"));
+  const tmpRoot = path.resolve(process.cwd(), "..", "tmp");
+  fs.mkdirSync(tmpRoot, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(tmpRoot, "vinted-agent-test-"));
   const dbPath = path.join(dir, "session.sqlite");
   const sessionDir = fs.mkdtempSync(path.join(dir, "draft-"));
   const invoked: string[][] = [];

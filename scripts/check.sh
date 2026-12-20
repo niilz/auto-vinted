@@ -6,7 +6,11 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 mkdir -p tmp
 export TMPDIR="$PWD/tmp"
 # Fail fast if photos, transcripts, tokens, or .env files are ever tracked in git.
-if tracked="$(git ls-files '*.jpg' '*.jpeg' '*.png' '*.webp' '*.sqlite' '*.token' '.env' '*/.env')" && [ -n "$tracked" ]; then
+if tracked="$(git ls-files -- \
+  ':(icase)*.jpg' ':(icase)*.jpeg' ':(icase)*.png' ':(icase)*.webp' ':(icase)*.heic' \
+  ':(icase)*.sqlite' ':(icase)*.sqlite-wal' ':(icase)*.sqlite-shm' ':(icase)*.token' \
+  ':(icase).env' ':(icase).env.*' ':(icase)*/.env' ':(icase)*/.env.*' \
+  ':(icase,exclude).env.example' ':(icase,exclude)*/.env.example')" && [ -n "$tracked" ]; then
   echo "ERROR: sensitive or binary artifact tracked in git:" >&2
   echo "$tracked" >&2
   exit 1
@@ -14,9 +18,14 @@ fi
 
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck scripts/*.sh
+elif [ "${CI:-}" = "true" ]; then
+  echo "ERROR: shellcheck is required in CI" >&2
+  exit 1
 else
   echo "WARN: shellcheck not installed; skipping shell script lint" >&2
 fi
+node --test scripts/*.test.mjs
+node scripts/check-markdown-links.mjs
 (
   cd vinted-draft
   cargo fmt --check

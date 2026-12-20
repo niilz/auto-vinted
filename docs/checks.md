@@ -9,7 +9,7 @@ npm --prefix vinted-agent ci --ignore-scripts
 ./scripts/check.sh
 ```
 
-Das Skript prüft Shellskripte, Rust-Formatierung, Clippy, Rust-Tests, Prettier, TypeScript-Tests und die Firefox-Bridge. Die Browser-Integration startet das echte Debug-Binary mit temporärem HOME und einem zufälligen Loopback-Port. Firefox, Seiteninhalte und Modellantworten werden simuliert. Für den ersten Build werden Paketquellen oder ein vorbefüllter Cache benötigt.
+Das Skript prüft den Git-Artefakt-Guard (Fotos, SQLite, Tokens, `.env`-Dateien), relative Markdown-Links, Shellskripte, Rust-Formatierung, Clippy, Rust-Tests, Prettier, TypeScript-Tests und die Firefox-Bridge. Die Browser-Integration startet das echte Debug-Binary mit temporärem HOME und einem zufälligen Loopback-Port. Firefox, Seiteninhalte und Modellantworten werden simuliert. Für den ersten Build werden Paketquellen oder ein vorbefüllter Cache benötigt.
 
 Vor einem Commit: `cargo fmt --manifest-path vinted-draft/Cargo.toml` und `npm --prefix vinted-agent run format`.
 

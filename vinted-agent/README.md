@@ -17,6 +17,19 @@ Am Prompt `du>` kannst du direkt korrigieren. Wenn der Agent eine Kennung `draft
 
 `draft-ABC123` durch die ausgegebene Kennung ersetzen. Für die Wiederaufnahme zählen die im ursprünglichen `create` verwendeten Fotos. Es wird kein `create` ausgeführt. Das ist unabhängig von der optionalen SQLite-Konversation. Die Wiederaufnahme funktioniert nur nach einem vollständigen Rust-Bericht (auch mit offenen Feldern) und bestätigten Fotos. Kein Übernehmen älterer Sitzungen, abgebrochener Uploads oder fremder Formulare. Ein Browser-Reload, neu gerenderte Fotoelemente oder ein Bridge-Neustart können den Nachweis ungültig machen. Bei einer Sperre nach Absturz nicht blind die Sperrdatei entfernen.
 
+## Einmaliger Testlauf ohne Terminal-Eingabe
+
+Ein leeres, gekoppeltes Vinted-Formular bereitstellen, dann beispielsweise:
+
+```bash
+./scripts/run-agent.sh --once --photo tmp/cos-oberteil-mit-zollstock.jpg \
+  --photo tmp/cos-material-label.jpg --price 18
+```
+
+`--once` startet genau einen neuen Entwurf, wartet einschließlich möglicher Korrekturrunden auf die Host-Prüfung und beendet sich ohne `du>`-Prompt. Der Agent startet nicht in einem belegten oder nicht bereiten Formular. Es gibt keinen Browser-Reset. Nur der Benutzer speichert oder veröffentlicht den Entwurf.
+
+Ein neuer Test bekommt automatisch eine eigene SQLite-Datei unter `tmp/draft-test-runs/` (mit `--db` überschreibbar). Das SQLite-Transkript kann Bilder enthalten. Nach dem Lauf enthält die Zeile `[Run]` JSON mit Status, Draft-ID und Pfaden zur SQLite-Datei und zur Performance-Zusammenfassung. Exit-Code `0` bedeutet vom Host bestätigt, `2` bedeutet manuell zu prüfen, `1` bedeutet Start- oder Laufzeitfehler. Ein Abbruch vor dem Agent-Start gibt nur die Fehlermeldung aus.
+
 ## Berechtigungen
 
 | Tool | Zweck |

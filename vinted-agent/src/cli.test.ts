@@ -1,7 +1,83 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { parseArgs } from "./cli.js";
+import fs from "node:fs";
+import {
+  assertOneShotForm,
+  oneShotResult,
+  openOneShotDbPath,
+  parseArgs,
+} from "./cli.js";
+
+test("each one-shot gets an isolated private SQLite path by default", (t) => {
+  const tmp = fs.mkdtempSync(path.resolve("../tmp/once-test-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const first = openOneShotDbPath(tmp);
+  assert.notEqual(first, openOneShotDbPath(tmp));
+  assert.equal(path.basename(first), "agent.sqlite");
+  assert.equal(fs.statSync(path.dirname(first)).mode & 0o777, 0o700);
+});
+
+test("one-shot mode requires explicitly granted photos and starts a fresh draft", () => {
+  assert.equal(parseArgs(["--once", "--photo", "tmp/shirt.jpg"]).once, true);
+  assert.throws(() => parseArgs(["--once"]), /--photo/);
+  assert.throws(
+    () =>
+      parseArgs([
+        "--once",
+        "--photo",
+        "tmp/shirt.jpg",
+        "--resume",
+        "draft-old",
+      ]),
+    /--resume/,
+  );
+});
+
+test("one-shot preflight rejects an occupied or wrong tab without editing it", () => {
+  const empty = {
+    url: "https://www.vinted.de/items/new",
+    fields: [],
+    buttons: [],
+  };
+  assert.doesNotThrow(() => assertOneShotForm(empty));
+  assert.throws(
+    () =>
+      assertOneShotForm({
+        ...empty,
+        buttons: [{ data_testid: "media-select-grid-delete-button-0" }],
+      }),
+    /nicht leer/,
+  );
+  assert.throws(
+    () =>
+      assertOneShotForm({
+        ...empty,
+        fields: [{ data_testid: "title--input", value: "Vorhandener Entwurf" }],
+      }),
+    /nicht leer/,
+  );
+  assert.throws(
+    () => assertOneShotForm({ ...empty, url: "https://www.vinted.de/items/1" }),
+    /Entwurfsformular/,
+  );
+});
+
+test("one-shot result identifies the draft and distinguishes review from success", () => {
+  assert.deepEqual(oneShotResult("/work/tmp/drafts/draft-abc", "verified"), {
+    exitCode: 0,
+    result: {
+      status: "verified",
+      draft_id: "draft-abc",
+      performance_path: "tmp/drafts/draft-abc/performance.json",
+    },
+  });
+  assert.equal(
+    oneShotResult("/work/tmp/drafts/draft-abc", "review").exitCode,
+    2,
+  );
+  assert.equal(oneShotResult(undefined, "failed").exitCode, 1);
+});
 
 test("parseArgs accepts valid option combinations", () => {
   const opts = parseArgs([

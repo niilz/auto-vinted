@@ -9,6 +9,7 @@ declare function GM_registerMenuCommand(
 interface GmXhrResponse {
   status: number;
   responseText: string;
+  responseHeaders?: string;
 }
 
 interface GmXhrRequest {

@@ -7,5 +7,5 @@ npm --prefix vinted-agent audit
 (
   cd vinted-draft
   cargo audit --deny warnings
-  cargo deny check bans sources
+  cargo deny check advisories bans licenses sources
 )

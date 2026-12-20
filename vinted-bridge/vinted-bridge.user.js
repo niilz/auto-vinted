@@ -274,12 +274,13 @@
       const visible = isVisible(el);
       if (!visible && inputType !== "file") continue;
 
+      const fieldEl = /** @type {HTMLInputElement} */ (el);
       const rawVal =
         inputType === "file"
-          ? el.files
-            ? `${el.files.length} files`
+          ? fieldEl.files
+            ? `${fieldEl.files.length} files`
             : ""
-          : el.value || "";
+          : fieldEl.value || "";
       const entry = {
         tag,
         handle: handleFor(el),
@@ -294,28 +295,36 @@
           snapshotValue(el.getAttribute("data-testid") || el.id, rawVal) ||
           undefined,
         required:
-          el.required || el.getAttribute("aria-required") === "true"
+          fieldEl.required || el.getAttribute("aria-required") === "true"
             ? true
             : el.getAttribute("aria-required") === "false"
               ? false
               : undefined,
         invalid:
           el.getAttribute("aria-invalid") === "true" ||
-          el.validity?.valid === false ||
+          fieldEl.validity?.valid === false ||
           undefined,
         disabled:
-          el.disabled ||
+          fieldEl.disabled ||
           el.getAttribute("aria-disabled") === "true" ||
           undefined,
         readonly: el.hasAttribute("readonly") || undefined,
         checked:
           inputType === "checkbox" || inputType === "radio"
-            ? Boolean(el.checked)
+            ? Boolean(fieldEl.checked)
             : el.getAttribute("aria-checked") || undefined,
       };
       if (tag === "select") {
         entry.options = Array.from(el.querySelectorAll("option"))
-          .filter((o) => !o.disabled && !o.hidden && !o.parentElement?.disabled)
+          .filter(
+            (o) =>
+              !o.disabled &&
+              !o.hidden &&
+              !(
+                /** @type {HTMLOptGroupElement | null} */ (o.parentElement)
+                  ?.disabled
+              ),
+          )
           .map((o) => cleanText(o.textContent))
           .filter(Boolean);
       }
@@ -400,10 +409,11 @@
       ) {
         continue;
       }
+      const btnEl = /** @type {HTMLInputElement} */ (el);
       const label = cleanText(
         el.textContent ||
           el.getAttribute("aria-label") ||
-          el.value ||
+          btnEl.value ||
           resolveLabel(el),
       );
       const testId = el.getAttribute("data-testid");
@@ -441,15 +451,16 @@
         context_testids: contextIds,
         id: el.getAttribute("id"),
         data_testid: testId,
-        value: el.value ? cleanText(el.value) : undefined,
+        value: btnEl.value ? cleanText(btnEl.value) : undefined,
       });
     }
 
     const modalImages = [];
     const seenImgs = new Set();
-    for (const img of document.querySelectorAll(
+    for (const rawImg of document.querySelectorAll(
       '[role="dialog"] img, [aria-modal="true"] img',
     )) {
+      const img = /** @type {HTMLImageElement} */ (rawImg);
       if (isInSiteChrome(img) || !isVisible(img)) continue;
       const src = cleanText(img.getAttribute("src") || img.src || "");
       if (!src || seenImgs.has(src)) continue;
@@ -660,7 +671,9 @@
         if (isInSiteChrome(el) || !isVisible(el) || !allowedControl(el, target))
           return false;
         const text = cleanText(
-          el.textContent || el.getAttribute("aria-label") || el.value,
+          el.textContent ||
+            el.getAttribute("aria-label") ||
+            /** @type {HTMLInputElement} */ (el).value,
         ).toLowerCase();
         return exact
           ? text === needle
@@ -737,9 +750,10 @@
   }
 
   function attachPhotoToInput(filename, jpegBase64) {
-    const input =
+    const input = /** @type {HTMLInputElement | null} */ (
       document.querySelector('[data-testid="add-photos-input"]') ||
-      document.querySelector('input[type="file"][name="photos"]');
+        document.querySelector('input[type="file"][name="photos"]')
+    );
     if (!input) {
       throw new Error("Foto-Datei-Input (add-photos-input) nicht gefunden.");
     }
@@ -984,8 +998,10 @@
       </div>`;
 
     document.body.appendChild(host);
-    const statusEl = root.querySelector("#vd-status");
-    const dotEl = root.querySelector("#vd-dot");
+    const statusEl = /** @type {HTMLElement} */ (
+      root.querySelector("#vd-status")
+    );
+    const dotEl = /** @type {HTMLElement} */ (root.querySelector("#vd-dot"));
 
     GM_registerMenuCommand("Entwurfs-Bridge koppeln", () => {
       const token = window

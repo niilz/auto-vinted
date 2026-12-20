@@ -21,7 +21,7 @@ cargo install cargo-deny --version 0.22.3 --locked
 ./scripts/check-dependencies.sh
 ```
 
-Die Audits benötigen Netzwerkzugriff. `cargo audit` prüft RustSec und zurückgezogene Versionen, `cargo deny check bans sources` prüft Quellen und Abhängigkeitsregeln. Mehrere Versionen transitiver Pakete können als Warnungen auftreten. `npm audit` prüft den Lockfile des Agenten. Diese Prüfungen liefern Momentaufnahmen, keinen Sicherheitsnachweis.
+Die Audits benötigen Netzwerkzugriff. `cargo audit` prüft RustSec und zurückgezogene Versionen, `cargo deny check advisories bans licenses sources` prüft Advisories, Lizenzen, Quellen und Abhängigkeitsregeln anhand von `vinted-draft/deny.toml`. Mehrere Versionen transitiver Pakete können als Warnungen auftreten. `npm audit` prüft den Lockfile des Agenten. Diese Prüfungen liefern Momentaufnahmen, keinen Sicherheitsnachweis.
 
 ## CI aktivieren
 

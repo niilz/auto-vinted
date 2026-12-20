@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import type { DomSnapshot } from "./snapshot.js";
 import type { Expected } from "./validation.js";
 import path from "node:path";
 import os from "node:os";
@@ -23,11 +24,7 @@ export function assertProtocol(reply: { detail?: string }) {
       "Userscript ab Version 1.2.0 erforderlich. Kein Upload gestartet.",
     );
 }
-interface Snapshot {
-  url: string;
-  buttons: { data_testid?: string; photo_ref?: string; label?: string }[];
-  open_options?: { text?: string }[];
-}
+type Snapshot = Pick<DomSnapshot, "url" | "buttons" | "open_options">;
 export function photoRefs(dom: Snapshot) {
   if (
     dom.url.split(/[?#]/)[0] !== "https://www.vinted.de/items/new" ||

@@ -495,7 +495,7 @@ test("partial failure in vinted_create blocks re-create but unlocks live repair 
                 photo_ref: "ref-1",
               },
             ],
-            inputs: [{ value: "COS Shirt" }],
+            fields: [{ data_testid: "title--input", value: "COS Shirt" }],
           },
         }),
         stderr: "",
@@ -590,4 +590,265 @@ test("partial failure in vinted_create blocks re-create but unlocks live repair 
     "live repair tool must be unlocked in partial state",
   );
   await harness.close(context);
+});
+
+test("isEmptyDraftSnapshot treats filled fields or dropdown buttons as occupied and ignores empty file input", async () => {
+  const { isEmptyDraftSnapshot } = await import("./snapshot.js");
+  // Truly empty form including `<input type="file">` reporting "0 files".
+  assert.equal(
+    isEmptyDraftSnapshot({
+      fields: [
+        { input_type: "file", value: "0 files" },
+        { data_testid: "title--input", value: "" },
+      ],
+      buttons: [{ data_testid: "catalog-select-dropdown-input", value: "" }],
+    }),
+    true,
+  );
+  // Text field filled without any uploaded photos -> NOT empty.
+  assert.equal(
+    isEmptyDraftSnapshot({
+      fields: [
+        { input_type: "file", value: "0 files" },
+        { data_testid: "title--input", value: "COS Langarmshirt" },
+      ],
+      buttons: [],
+    }),
+    false,
+  );
+  // Dropdown trigger button populated without any uploaded photos -> NOT empty.
+  assert.equal(
+    isEmptyDraftSnapshot({
+      fields: [],
+      buttons: [
+        { data_testid: "catalog-select-dropdown-input", value: "T-Shirts" },
+      ],
+    }),
+    false,
+  );
+});
+
+test("preflight failure on empty form resets to idle and allows retrying vinted_create", async () => {
+  const context = BACKGROUND_CONTEXT;
+  let createAttempts = 0;
+  const fakeRunner: VintedCliRunner = async (args) => {
+    if (args[0] === "create") {
+      createAttempts++;
+      if (createAttempts === 1) {
+        return { exitCode: 1, stdout: "", stderr: "Bridge-Schlüssel fehlt" };
+      }
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ photos_uploaded: 1, warnings: [] }),
+        stderr: "",
+      };
+    }
+    if (args[0] === "bridge-exec" && args[1] === "inspect") {
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          snapshot: {
+            url: "https://www.vinted.de/items/new",
+            buttons: [],
+            fields: [{ input_type: "file", value: "0 files" }],
+          },
+        }),
+        stderr: "",
+      };
+    }
+    return { exitCode: 1, stdout: "", stderr: "unexpected" };
+  };
+
+  const models = createModels();
+  const faux = fauxProvider({
+    provider: "faux-retry",
+    models: [{ id: "faux-1", input: ["text"] }],
+  });
+  models.setProvider(faux.provider);
+  faux.setResponses([
+    fauxAssistantMessage(
+      [
+        fauxToolCall("vinted_create", {
+          photos: ["photo-1"],
+          title: "COS Shirt",
+          description: "Baumwolle",
+          price: "18",
+        }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(
+      [
+        fauxToolCall("vinted_create", {
+          photos: ["photo-1"],
+          title: "COS Shirt",
+          description: "Baumwolle",
+          price: "18",
+        }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage([fauxText("Zweiter Versuch erfolgreich.")]),
+  ]);
+
+  const ext = createVintedExtension({
+    repoRoot: path.resolve(process.cwd(), ".."),
+    price: "18",
+    photos: ["/input/shirt.jpg"],
+    runner: fakeRunner,
+  });
+  const registry = createRegistry();
+  registry.install(ext);
+  const harness = await Harness.open(
+    new MemoryStorage(),
+    { models, registry },
+    context,
+  );
+  const root = await harness.root(context, {
+    agent: {
+      model: { provider: "faux-retry", modelId: "faux-1" },
+      extensions: [ext],
+    },
+  });
+  const sub = await root.submit(
+    { type: "input", content: "Bitte Entwurf erstellen" },
+    context,
+  );
+  const settled = await sub.wait(context);
+  assert.equal(settled.status, "done");
+  assert.equal(
+    createAttempts,
+    2,
+    "empty form after preflight error must reset to idle and allow retry",
+  );
+  await harness.close(context);
+});
+
+test("partial failure after photo upload with new draft dir binds resume metadata", async () => {
+  const context = BACKGROUND_CONTEXT;
+  const workDir = fs.mkdtempSync(
+    path.join(path.resolve(process.cwd(), "..", "tmp"), "partial-bind-"),
+  );
+  const photo = path.join(workDir, "shirt.jpg");
+  fs.writeFileSync(photo, "stub-jpeg");
+  let begunDir: string | undefined;
+  let begunPhotos: number | undefined;
+  const bindingState: {
+    dir?: string;
+    runId: string;
+    begin: (dir: string, files: string[], dom: unknown, count: number) => void;
+    check: () => void;
+    confirm: () => void;
+  } = {
+    dir: undefined,
+    runId: "test-run-1",
+    begin(dir, _files, _dom, count) {
+      begunDir = dir;
+      begunPhotos = count;
+      bindingState.dir = dir;
+    },
+    check() {},
+    confirm() {},
+  };
+  const fakeBinding =
+    bindingState as unknown as import("./resume.js").DraftBinding;
+
+  // Ensure token file exists for `pairing()` (or skip if missing).
+  const tokenFile = path.join(
+    os.homedir(),
+    ".local/state/auto-vinted/bridge.token",
+  );
+  const hadToken = fs.existsSync(tokenFile);
+  if (!hadToken) {
+    fs.mkdirSync(path.dirname(tokenFile), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(tokenFile, "0".repeat(64), { mode: 0o600 });
+  }
+
+  try {
+    const createdSession = path.join(workDir, "draft-partial-1");
+    const fakeRunner: VintedCliRunner = async (args) => {
+      if (args[0] === "create") {
+        fs.mkdirSync(createdSession, { recursive: true, mode: 0o700 });
+        return {
+          exitCode: 1,
+          stdout: "",
+          stderr: "Bridge-Befehl fehlgeschlagen",
+        };
+      }
+      if (args[0] === "bridge-exec" && args[1] === "inspect") {
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({
+            snapshot: {
+              url: "https://www.vinted.de/items/new",
+              buttons: [
+                {
+                  data_testid: "media-select-grid-delete-button-0",
+                  photo_ref: "ref-1",
+                },
+              ],
+              fields: [{ data_testid: "title--input", value: "COS Shirt" }],
+            },
+          }),
+          stderr: "",
+        };
+      }
+      return { exitCode: 1, stdout: "", stderr: "unexpected" };
+    };
+
+    const models = createModels();
+    const faux = fauxProvider({
+      provider: "faux-bind",
+      models: [{ id: "faux-1", input: ["text"] }],
+    });
+    models.setProvider(faux.provider);
+    faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("vinted_create", {
+            photos: ["photo-1"],
+            title: "COS Shirt",
+            description: "Baumwolle",
+            price: "18",
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage([fauxText("Teilsitzung gebunden.")]),
+    ]);
+
+    const ext = createVintedExtension({
+      repoRoot: path.resolve(process.cwd(), ".."),
+      workDir,
+      price: "18",
+      photos: [photo],
+      binding: fakeBinding,
+      runner: fakeRunner,
+    });
+    const registry = createRegistry();
+    registry.install(ext);
+    const harness = await Harness.open(
+      new MemoryStorage(),
+      { models, registry },
+      context,
+    );
+    const root = await harness.root(context, {
+      agent: {
+        model: { provider: "faux-bind", modelId: "faux-1" },
+        extensions: [ext],
+      },
+    });
+    const sub = await root.submit(
+      { type: "input", content: "Bitte Entwurf erstellen" },
+      context,
+    );
+    const settled = await sub.wait(context);
+    assert.equal(settled.status, "done");
+    assert.equal(begunDir, createdSession);
+    assert.equal(begunPhotos, 1);
+    await harness.close(context);
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+    if (!hadToken) fs.rmSync(tokenFile, { force: true });
+  }
 });

@@ -1,19 +1,9 @@
-interface Control {
-  id?: string;
-  handle?: string;
-  options?: string[];
-  data_testid?: string;
-  name?: string;
-  role?: string;
-  input_type?: string;
-  tag?: string;
-  disabled?: boolean;
-  readonly?: boolean;
-}
+import type { DomControl } from "./snapshot.js";
+
 interface Snapshot {
-  fields: Control[];
-  open_options: Control[];
-  buttons: Control[];
+  fields: DomControl[];
+  open_options: DomControl[];
+  buttons: DomControl[];
 }
 
 // The IDs are not fixed when a category changes. Never translate model-supplied
@@ -23,7 +13,7 @@ export function formCommand(
   target: string,
   value?: string,
 ): string[] {
-  const matches = (el: Control) =>
+  const matches = (el: DomControl) =>
     el.data_testid === target || el.id === target || el.handle === target;
   if (
     !/^[a-zA-Z0-9_:-]{1,160}$/.test(target) ||

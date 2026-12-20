@@ -458,6 +458,12 @@ fn confirm_package(
     Ok(())
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("Paketgröße nicht unter den sichtbaren Optionen")]
+pub struct UnavailablePackageSize {
+    pub options: Vec<String>,
+}
+
 /// Select a package size cell (`*-package-size--cell`) matching `wanted` (case-insensitive).
 pub fn select_package_size_on_bridge(
     bridge: &mut dyn WorkflowBridge,
@@ -467,11 +473,17 @@ pub fn select_package_size_on_bridge(
     before.ensure_no_vinted_error()?;
     let options = extract_package_sizes(&before);
     let chosen = options
-        .into_iter()
+        .iter()
         .find(|o| o.label.eq_ignore_ascii_case(wanted))
-        .ok_or_else(|| format!("Paketgröße \"{wanted}\" nicht im Formular gefunden"))?;
+        .ok_or_else(|| UnavailablePackageSize {
+            options: options
+                .iter()
+                .map(|o| o.label.clone())
+                .filter(|label| !label.is_empty())
+                .collect(),
+        })?;
     confirm_package(bridge, &before, &chosen.target_id)?;
-    Ok(chosen.label)
+    Ok(chosen.label.clone())
 }
 
 /// Pluggable brand/size label detector invoked with live Vinted dropdown candidates.

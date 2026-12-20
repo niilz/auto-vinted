@@ -254,6 +254,16 @@ fn selects_package_size_without_touching_save_or_publish() {
             {"data_testid": "upload-form-save-button", "label": "Hochladen"}
         ]),
     );
+    let mut missing = FakeWorkflowBridge::new(vec![before.clone()]);
+    let error = select_package_size_on_bridge(&mut missing, "Klein").unwrap_err();
+    assert_eq!(
+        error
+            .downcast_ref::<vinted_draft::workflow::UnavailablePackageSize>()
+            .unwrap()
+            .options,
+        ["Mittel"]
+    );
+    assert!(missing.actions.is_empty());
     let mut inert = FakeWorkflowBridge::new(vec![before.clone(), before.clone()]);
     assert!(select_package_size_on_bridge(&mut inert, "Mittel").is_err());
     let mut after_pkg = before.clone();

@@ -27,7 +27,7 @@ Am Prompt `du>` kannst du direkt korrigieren. Wenn der Agent eine Kennung `draft
 | `vinted_form_field` | Nach der Kategoriewahl neu sichtbare Eingabefelder und Optionen anhand aktueller IDs oder Handles auswählen. Bei `<select>` den exakten Optionsnamen übergeben. |
 | `vinted_measure_and_fill` | Messpunkte vom Gitter in cm umrechnen und Maße eintragen. |
 | `vinted_choose_category` | Einen nummerierten Kategoriepfad prüfen und bei Erfolg den blockierten Rust-Workflow ohne erneuten Upload fortsetzen. |
-| `vinted_update_attributes` | Marke, Größe, Zustand oder Paketgröße korrigieren. |
+| `vinted_update_attributes` | Marke, Größe, Zustand oder Paketgröße korrigieren. Bestätigte Attribute bleiben erhalten, wenn die Paketgröße nicht verfügbar ist; das Tool meldet dann die aktuellen Optionen. |
 
 Keine allgemeine Shell, keine freien Dateizugriffe, kein Speichern oder Veröffentlichen. Schätzungen werden eingetragen und als Prüfhinweise ausgegeben. Angaben aus `confirmed` sind eine Zuordnung des Modells, kein unabhängiger Nachweis. Das tatsächliche Formular kontrollieren.
 

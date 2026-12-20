@@ -34,7 +34,7 @@ test("agent accepts only registered photo IDs, never paths", () => {
 import { PhotoRegistry } from "./photos.js";
 import { DraftBinding } from "./resume.js";
 
-test("resumed draft discovers late measurements without another upload or model-selected path", async (t) => {
+test("resumed draft discovers late measurements and persists partial attribute success without another upload", async (t) => {
   const home = fs.mkdtempSync(path.resolve("../tmp/late-grid-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const dir = path.join(home, "draft-jeans");
@@ -56,6 +56,8 @@ test("resumed draft discovers late measurements without another upload or model-
       Kategorie: "needs_review",
       Attribute: "blocked",
       Maße: "blocked",
+      Zustand: "needs_review",
+      Paketgröße: "needs_review",
     }),
   );
   const original = new DraftBinding(home);
@@ -91,6 +93,24 @@ test("resumed draft discovers late measurements without another upload or model-
           },
         }),
       };
+    if (args[1] === "auto-attributes")
+      return {
+        exitCode: 0,
+        stderr: "",
+        stdout: JSON.stringify({ size: "S", condition: "Sehr gut" }),
+      };
+    if (args[1] === "package-size") {
+      assert.equal(binding.steps().Zustand, "verified");
+      return {
+        exitCode: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          package_size: null,
+          package_size_error: "unavailable",
+          available_package_sizes: ["Mittel", "Groß"],
+        }),
+      };
+    }
     const response =
       args[0] === "grid"
         ? [
@@ -139,6 +159,16 @@ test("resumed draft discovers late measurements without another upload or model-
         stopReason: "toolUse",
       }),
     ),
+    fauxAssistantMessage(
+      [
+        fauxToolCall("vinted_update_attributes", {
+          size: "S",
+          condition: "Sehr gut",
+          package_size: "Klein",
+        }),
+      ],
+      { stopReason: "toolUse" },
+    ),
     fauxAssistantMessage([fauxText("Maße offen")]),
   ]);
   const harness = await Harness.open(
@@ -154,12 +184,32 @@ test("resumed draft discovers late measurements without another upload or model-
     { type: "input", content: "Fortsetzen" },
     context,
   );
-  await sub.wait(context);
+  const settled = await sub.wait(context);
+  assert.equal(settled.status, "done");
+  assert.equal(settled.type, "input");
+  const history = await root.entries({}, 40, undefined, context);
+  assert.match(JSON.stringify(history.items), /available_package_sizes/);
   assert.deepEqual(
     calls.map((c) => c[0]),
-    ["bridge-exec", "bridge-exec", "bridge-exec", "grid", "bridge-exec"],
+    [
+      "bridge-exec",
+      "bridge-exec",
+      "bridge-exec",
+      "grid",
+      "bridge-exec",
+      "bridge-exec",
+      "bridge-exec",
+      "bridge-exec",
+      "bridge-exec",
+    ],
   );
-  assert.deepEqual(binding.steps(), { Kategorie: "verified", Maße: "blocked" });
+  assert.deepEqual(binding.steps(), {
+    Kategorie: "verified",
+    Maße: "blocked",
+    Zustand: "verified",
+    Größe: "verified",
+    Paketgröße: "needs_review",
+  });
   const gridCall = calls[3];
   assert.ok(gridCall);
   assert.equal(gridCall[1], photo);

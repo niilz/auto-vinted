@@ -96,11 +96,18 @@ pub(super) fn run(connection: args::Connection, action: ExecAction) -> Result<()
     }
     if let ExecAction::PackageSize { label: wanted } = action {
         let mut live = LiveWorkflowBridge::new(&client, timeout);
-        let chosen = select_package_size_on_bridge(&mut live, &wanted)?;
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({ "package_size": chosen }))?
-        );
+        let report = match select_package_size_on_bridge(&mut live, &wanted) {
+            Ok(chosen) => serde_json::json!({"package_size":chosen}),
+            Err(err) => {
+                let Some(missing) =
+                    err.downcast_ref::<vinted_draft::workflow::UnavailablePackageSize>()
+                else {
+                    return Err(err);
+                };
+                serde_json::json!({"package_size":null,"package_size_error":"unavailable","available_package_sizes":missing.options})
+            }
+        };
+        println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
     let outcome = match action {

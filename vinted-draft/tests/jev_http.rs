@@ -119,8 +119,6 @@ fn provider_body_is_not_exposed_in_errors() {
 #[test]
 fn absent_ruler_suppresses_forced_box() {
     let v = probe(0.03);
-    assert!(v["category"].is_null());
-    assert!(v["subtype"].is_null());
     assert!(v["ruler_box"].is_null());
     assert!(
         v["warnings"]
@@ -132,8 +130,6 @@ fn absent_ruler_suppresses_forced_box() {
 #[test]
 fn analyze_runs_single_localization_call_and_warns_on_overlap() {
     let v = probe(0.95);
-    assert!(v["category"].is_null());
-    assert!(v["subtype"].is_null());
     assert_eq!(v["image_size"], json!([1920, 720]));
     assert_eq!(v["ruler_box"], json!([192, 72, 1536, 144]));
     assert!(

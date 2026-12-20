@@ -23,6 +23,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 
 const SCHEMA_VERSION: u8 = 1;
 const CONFIRMED_THRESHOLD: f64 = 0.7;
+const ABSENT_THRESHOLD: f64 = 0.3;
 
 #[derive(Debug, Clone, Default)]
 pub struct LabelDetectConfig {
@@ -75,11 +76,20 @@ pub fn scan_photos_for_all_labels(
     client: &Client,
     photos: &[PathBuf],
 ) -> Result<PhotoTagScan, Error> {
+    scan_photos_internal(client, photos, true)
+}
+
+fn scan_photos_internal(
+    client: &Client,
+    photos: &[PathBuf],
+    include_material: bool,
+) -> Result<PhotoTagScan, Error> {
     let mut scan = PhotoTagScan::default();
+    let mut material_hits = 0usize;
     for path in photos {
         let prepared = prepare_upload_jpeg(path)?;
         let image = Image::from_bytes(&prepared.jpeg_bytes)?;
-        let questions = Questions::new()
+        let mut questions = Questions::new()
             .with(
                 "brand_label_present",
                 Noul::new(
@@ -101,19 +111,22 @@ pub fn scan_photos_for_all_labels(
                 BoxQuestion::new(
                     "Locate the garment tag or label showing the printed size in `photo`.",
                 ),
-            )
-            .with(
-                "material_label_present",
-                Noul::new(
-                    "Does `photo` show a garment material or fiber-composition label (listing fabric materials, not just a brand logo or wash icons)?",
-                ),
-            )
-            .with(
-                "material_label_box",
-                BoxQuestion::new(
-                    "Locate the garment material/fiber-composition label in `photo`.",
-                ),
             );
+        if include_material {
+            questions = questions
+                .with(
+                    "material_label_present",
+                    Noul::new(
+                        "Does `photo` show a garment material or fiber-composition label (listing fabric materials, not just a brand logo or wash icons)?",
+                    ),
+                )
+                .with(
+                    "material_label_box",
+                    BoxQuestion::new(
+                        "Locate the garment material/fiber-composition label in `photo`.",
+                    ),
+                );
+        }
 
         let response = client
             .system_one(json!({ "photo": "img-tag-scan-01" }), questions)
@@ -143,17 +156,33 @@ pub fn scan_photos_for_all_labels(
                 &mut scan.warnings,
             )?,
         );
-        update_best(
-            &mut scan.material,
-            extract_candidate(
+        if include_material {
+            let mat_prob = response
+                .noul("material_label_present")
+                .ok_or("Antwort ohne material_label_present")?
+                .noul;
+            if let Some(cand) = extract_candidate(
                 &response,
                 "material_label_present",
                 "material_label_box",
                 path,
                 prepared.original_size,
                 &mut scan.warnings,
-            )?,
-        );
+            )? {
+                material_hits += 1;
+                update_best(&mut scan.material, Some(cand));
+            } else if mat_prob > ABSENT_THRESHOLD && mat_prob < CONFIRMED_THRESHOLD {
+                scan.warnings.push(format!(
+                    "Unsichere Material-Etikett-Erkennung auf {} (p={mat_prob:.2}).",
+                    path.display()
+                ));
+            }
+        }
+    }
+    if material_hits > 1 {
+        scan.warnings.push(format!(
+            "Mehrere Fotos mit Material-Etikett erkannt ({material_hits}); verwende den sichersten Treffer."
+        ));
     }
     Ok(scan)
 }
@@ -329,67 +358,9 @@ fn scan_photos_for_tags(
     photos: &[PathBuf],
     warnings: &mut Vec<String>,
 ) -> Result<(Option<TagCandidate>, Option<TagCandidate>), Error> {
-    let mut best_brand: Option<TagCandidate> = None;
-    let mut best_size: Option<TagCandidate> = None;
-
-    for path in photos {
-        let prepared = prepare_upload_jpeg(path)?;
-        let image = Image::from_bytes(&prepared.jpeg_bytes)?;
-        let questions = Questions::new()
-            .with(
-                "brand_label_present",
-                Noul::new(
-                    "Does `photo` show a garment brand label or printed brand name/logo on a tag?",
-                ),
-            )
-            .with(
-                "brand_label_box",
-                BoxQuestion::new("Locate the garment brand label or brand logo in `photo`."),
-            )
-            .with(
-                "size_label_present",
-                Noul::new(
-                    "Does `photo` show a garment tag or label with a printed clothing size (e.g. XS, S, M, L, XL, or a numeric size)?",
-                ),
-            )
-            .with(
-                "size_label_box",
-                BoxQuestion::new(
-                    "Locate the garment tag or label showing the printed size in `photo`.",
-                ),
-            );
-
-        let response = client
-            .system_one(json!({ "photo": "img-tag-scan-01" }), questions)
-            .model(MODEL)
-            .image("img-tag-scan-01", image)
-            .send_once("label_scan")?;
-
-        update_best(
-            &mut best_brand,
-            extract_candidate(
-                &response,
-                "brand_label_present",
-                "brand_label_box",
-                path,
-                prepared.original_size,
-                warnings,
-            )?,
-        );
-        update_best(
-            &mut best_size,
-            extract_candidate(
-                &response,
-                "size_label_present",
-                "size_label_box",
-                path,
-                prepared.original_size,
-                warnings,
-            )?,
-        );
-    }
-
-    Ok((best_brand, best_size))
+    let scan = scan_photos_internal(client, photos, false)?;
+    warnings.extend(scan.warnings);
+    Ok((scan.brand, scan.size))
 }
 
 fn extract_candidate(

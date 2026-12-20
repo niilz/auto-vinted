@@ -129,8 +129,8 @@ pub fn measure_overview(
     Ok(MeasurementReport {
         schema_version: SCHEMA_VERSION,
         image_size,
-        category: analysis.category.clone(),
-        subtype: analysis.subtype.clone(),
+        category: None,
+        subtype: None,
         px_per_cm: scale.map(|s| round_decimals(s.px_per_cm, 2)),
         measurements,
         warnings,

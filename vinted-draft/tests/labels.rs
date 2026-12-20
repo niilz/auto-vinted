@@ -425,3 +425,61 @@ fn bundled_scan_shares_one_call_per_photo_across_brand_size_and_materials() {
     assert_eq!(materials.selected.len(), 1);
     assert_eq!(materials.selected[0].label, "Baumwolle");
 }
+
+#[test]
+fn bundled_scan_warns_on_uncertain_and_multiple_material_labels() {
+    use vinted_draft::labels::scan_photos_for_all_labels;
+
+    let dir = temp_dir("labels-warnings-");
+    let p1 = dir.path().join("p1.jpg");
+    let p2 = dir.path().join("p2.jpg");
+    let p3 = dir.path().join("p3.jpg");
+    write_photo(&p1, 500, 500, [90, 90, 90]);
+    write_photo(&p2, 500, 500, [80, 80, 80]);
+    write_photo(&p3, 500, 500, [70, 70, 70]);
+
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let client = mock_client(&server);
+    let handle = thread::spawn(move || {
+        for prob in [0.52, 0.88, 0.95] {
+            let req = server
+                .recv_timeout(Duration::from_secs(8))
+                .unwrap()
+                .expect("missing SDK request");
+            respond(
+                req,
+                json!({
+                    "brand_label_present": {"type": "noul", "noul": 0.05},
+                    "brand_label_box": box_ans(0.1, 0.1, 0.2, 0.2),
+                    "size_label_present": {"type": "noul", "noul": 0.05},
+                    "size_label_box": box_ans(0.1, 0.1, 0.2, 0.2),
+                    "material_label_present": {"type": "noul", "noul": prob},
+                    "material_label_box": box_ans(0.1, 0.1, 0.8, 0.8),
+                }),
+            );
+        }
+    });
+
+    let scan = scan_photos_for_all_labels(&client, &[p1, p2, p3.clone()]).unwrap();
+    handle.join().unwrap();
+
+    assert_eq!(
+        scan.material.as_ref().map(|m| &m.photo_path),
+        Some(&p3),
+        "must pick highest-probability material label photo"
+    );
+    assert!(
+        scan.warnings
+            .iter()
+            .any(|w| w.contains("Unsichere Material-Etikett-Erkennung") && w.contains("0.52")),
+        "missing uncertain material warning: {:?}",
+        scan.warnings
+    );
+    assert!(
+        scan.warnings
+            .iter()
+            .any(|w| w.contains("Mehrere Fotos mit Material-Etikett erkannt (2)")),
+        "missing multiple material labels warning: {:?}",
+        scan.warnings
+    );
+}

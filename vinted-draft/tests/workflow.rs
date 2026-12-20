@@ -261,6 +261,16 @@ fn selects_package_size_without_touching_save_or_publish() {
     let mut already = FakeWorkflowBridge::new(vec![after_pkg.clone()]);
     assert!(select_package_size_on_bridge(&mut already, "Mittel").is_ok());
     assert!(already.actions.is_empty());
+    let mut default_small = before.clone();
+    default_small
+        .buttons
+        .push(json!({"data_testid":"1-package-size--cell","label":"Klein","selected":true}));
+    let mut override_default = FakeWorkflowBridge::new(vec![default_small, after_pkg.clone()]);
+    assert_eq!(
+        select_package_size_on_bridge(&mut override_default, "Mittel").unwrap(),
+        "Mittel"
+    );
+    assert_eq!(override_default.actions, ["click:2-package-size--cell"]);
     let after_draft = snap_with_buttons("https://www.vinted.de/member/12345", json!([]));
 
     let mut bridge = FakeWorkflowBridge::new(vec![before.clone(), after_pkg, before, after_draft]);
@@ -502,7 +512,7 @@ fn workflow_selects_package_size_via_chooser_and_jev_chooser_bundles_one_call() 
         json!([
             {
                 "data_testid": "2-package-size--cell",
-                "label": "MittelFür Artikel, die in einen Schuhkarton passen.Infos zu Größen und Entschädigungen"
+                "label": "Mittel", "description": "Für Artikel, die in einen Schuhkarton passen."
             },
             {
                 "data_testid": "3-package-size--cell",
@@ -512,7 +522,7 @@ fn workflow_selects_package_size_via_chooser_and_jev_chooser_bundles_one_call() 
     );
     let mut after = pkg_dom.clone();
     after.buttons[0]["selected"] = json!(true);
-    let mut bridge = FakeWorkflowBridge::new(vec![pkg_dom, after]);
+    let mut bridge = FakeWorkflowBridge::new(vec![pkg_dom, after.clone()]);
     let mut pkg_chooser = FakePkgChooser;
     type NoMatFn = fn(
         &[vinted_draft::materials::MaterialOption],
@@ -531,6 +541,21 @@ fn workflow_selects_package_size_via_chooser_and_jev_chooser_bundles_one_call() 
 
     assert_eq!(report.package_size.as_deref(), Some("Mittel"));
     assert_eq!(bridge.actions, vec!["click:2-package-size--cell"]);
+
+    // A verified browser default needs neither a model call nor another click.
+    let mut bridge = FakeWorkflowBridge::new(vec![after]);
+    let report = run_draft_workflow::<NoMatFn>(
+        &mut bridge,
+        WorkflowHooks {
+            package_size_chooser: Some(&mut pkg_chooser),
+            ..WorkflowHooks::default()
+        },
+        None,
+        &DraftWorkflowRequest::default(),
+    )
+    .unwrap();
+    assert_eq!(report.package_size.as_deref(), Some("Mittel"));
+    assert!(bridge.actions.is_empty());
 
     // Verify JevPackageSizeChooser sends 1 bundled Noul+Choice request.
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tmp");

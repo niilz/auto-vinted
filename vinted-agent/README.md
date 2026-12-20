@@ -4,7 +4,7 @@ Start und Kopplung: [Projektanleitung](../README.md). Der Agent nutzt `pi-durabl
 
 ## Ablauf und Wiederaufnahme
 
-Für die verbesserte Erkennung der Paketgröße das Userscript auf **1.2.1** aktualisieren. Ab Userscript **1.2.0** prüft der Agent vor dem Modellstart das Browserprotokoll. Ein expliziter `--price` hat Vorrang vor der Modellantwort. Bei einer abgelehnten Eingabe prüft Rust die Seite erneut und bearbeitet unabhängige Schritte weiter. Ein Verbindungsfehler, ein Seitenwechsel oder ein Vinted-Fehler stoppt den Lauf. Die Zeile `[Formularprüfung]` stammt vom Host, nicht vom Modell. Unklare Pflichtfelder werden vorsichtshalber aufgeführt.
+Für die Erkennung vorausgewählter Paketgrößen das Userscript auf **1.2.2** aktualisieren. Ohne ausdrückliche Größenangabe bleibt die vorhandene Vinted-Auswahl erhalten. Ein bloßes „Empfohlen“-Badge zählt nicht als Auswahl. Ab Userscript **1.2.0** prüft der Agent vor dem Modellstart das Browserprotokoll. Ein expliziter `--price` hat Vorrang vor der Modellantwort. Bei einer abgelehnten Eingabe prüft Rust die Seite erneut und bearbeitet unabhängige Schritte weiter. Ein Verbindungsfehler, ein Seitenwechsel oder ein Vinted-Fehler stoppt den Lauf. Die Zeile `[Formularprüfung]` stammt vom Host, nicht vom Modell. Unklare Pflichtfelder werden vorsichtshalber aufgeführt.
 
 Nach dem ersten Arbeitsgang kann der Host **bis zu zwei zusätzliche Modellrunden** für offene Felder anfordern. Die zweite setzt eine kleinere Zahl offener Punkte voraus. Diese Runden können Kosten verursachen. Es gibt keinen automatischen Neustart von `create` und keinen automatischen zweiten Upload.
 

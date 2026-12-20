@@ -46,6 +46,90 @@ test("package selection is observable on fields even without a button", () => {
   assert.equal(context.snapshot("test").fields[0].selected, false);
 });
 
+test("recommended presentation cell is captured with its clean label and live radio state", () => {
+  const radio = { checked: true };
+  const text = (plain, extra) => ({
+    cloneNode: () => {
+      let content = plain + extra;
+      return {
+        get textContent() {
+          return content;
+        },
+        querySelectorAll: () => [
+          {
+            remove() {
+              content = plain;
+            },
+          },
+        ],
+      };
+    },
+  });
+  const cell = {
+    tagName: "DIV",
+    textContent:
+      "EmpfohlenKleinFür Artikel, die in einen großen Umschlag passen.Infos zu Größen und Entschädigungen",
+    closest: () => null,
+    getAttribute: (key) =>
+      ({ "data-testid": "1-package-size--cell", role: "presentation" })[key] ??
+      null,
+    getBoundingClientRect: () => ({ width: 200, height: 45 }),
+    querySelector: (s) =>
+      s.includes("--title")
+        ? text("Klein", "Empfohlen")
+        : s.includes("--content")
+          ? text(
+              "Für Artikel, die in einen großen Umschlag passen.",
+              "Infos zu Größen und Entschädigungen",
+            )
+          : s.includes(":checked") && radio.checked
+            ? radio
+            : null,
+  };
+  const nested = {
+    tagName: "INPUT",
+    closest: (s) => (s.includes("-package-size--cell") ? cell : null),
+    hasAttribute: () => false,
+    getAttribute: (key) =>
+      ({
+        type: "radio",
+        "data-testid": "package_type_selector_1--input",
+        "aria-label": "Klein",
+      })[key] ?? null,
+    getBoundingClientRect: cell.getBoundingClientRect,
+  };
+  const context = {
+    window: {
+      getComputedStyle: () => ({ display: "block" }),
+      location: { href: "https://www.vinted.de/items/new" },
+    },
+    document: {
+      title: "Vinted",
+      readyState: "loading",
+      addEventListener() {},
+      querySelectorAll: (s) =>
+        s.startsWith("input, textarea")
+          ? [nested]
+          : s.includes('[data-testid$="-package-size--cell"]')
+            ? [cell]
+            : [],
+    },
+  };
+  load(context, "globalThis.snapshot=extractDomSnapshot;");
+  const snap = context.snapshot("test");
+  const [small] = snap.buttons;
+  assert.equal(small?.data_testid, "1-package-size--cell");
+  assert.equal(small.label, "Klein");
+  assert.equal(
+    small.description,
+    "Für Artikel, die in einen großen Umschlag passen.",
+  );
+  assert.equal(small.selected, true);
+  assert.equal(snap.fields.length, 0);
+  radio.checked = false;
+  assert.equal(context.snapshot("test").buttons[0].selected, false);
+});
+
 // A portalled menu has no dropdown class, no form ancestry and no role=option.
 // This minimal DOM fixture deliberately exposes it only through the Radix wrapper.
 test("extracts fixed Radix portal buttons outside the form", () => {

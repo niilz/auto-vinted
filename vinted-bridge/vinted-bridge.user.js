@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Vinted Draft Local Bridge
 // @namespace    https://local.auto-vinted
-// @version      1.2.1
+// @version      1.2.2
 // @description  Autonomously executes local vinted-draft DOM commands (photos, text, category & dropdown clicks) on /items/new. Never publishes.
 // @match        https://www.vinted.de/items/new*
 // @grant        GM_xmlhttpRequest
@@ -19,7 +19,7 @@
 (function () {
   "use strict";
 
-  const BRIDGE_VERSION = "1.2.1";
+  const BRIDGE_VERSION = "1.2.2";
   const DEFAULT_BRIDGE_URL = "http://127.0.0.1:4720";
   // Only Violentmonkey stores this secret. Never put it in page storage or the DOM.
   const TOKEN_KEY = "bridgeToken";
@@ -281,6 +281,17 @@
       )
     );
   }
+  const PACKAGE_CELL_SELECTOR = '[data-testid$="-package-size--cell"]';
+
+  /** @param {Element} el @param {string} testId @param {string} part @param {string} exclude */
+  function packageText(el, testId, part, exclude) {
+    const child = el.querySelector?.(`[data-testid="${testId}--${part}"]`);
+    if (!child) return "";
+    // Remove recommendation and info widgets on the detached copy, never in the form.
+    const copy = /** @type {Element} */ (child.cloneNode(true));
+    for (const nested of copy.querySelectorAll(exclude)) nested.remove();
+    return cleanText(copy.textContent);
+  }
   function snapshotValue(id, raw) {
     // Listing text is compared with the submitted value, not a 120-character preview.
     return id === "description--input" || id === "title--input"
@@ -302,6 +313,10 @@
           ? (el.getAttribute("type") || "text").toLowerCase()
           : null;
       if (inputType === "hidden" || inputType === "password") continue;
+      // Package radios have separate names in Vinted, but form one choice.
+      // The visible parent cell records the selection for the whole group.
+      if (inputType === "radio" && isVisible(el.closest(PACKAGE_CELL_SELECTOR)))
+        continue;
       const visible = isVisible(el);
       if (!visible && inputType !== "file") continue;
 
@@ -435,7 +450,7 @@
     const buttons = [];
     const seenBtns = new Set();
     for (const el of document.querySelectorAll(
-      'button, [role="button"], [data-testid$="-input"], [data-testid="measurements-guide"]',
+      `button, [role="button"], [data-testid$="-input"], [data-testid="measurements-guide"], ${PACKAGE_CELL_SELECTOR}`,
     )) {
       if (isInSiteChrome(el) || !isVisible(el)) continue;
       if (
@@ -446,15 +461,31 @@
         continue;
       }
       const btnEl = /** @type {HTMLInputElement} */ (el);
-      const label = cleanText(
-        el.textContent ||
-          el.getAttribute("aria-label") ||
-          btnEl.value ||
-          resolveLabel(el),
-      );
       const testId = el.getAttribute("data-testid");
+      const packageCell = testId?.endsWith("-package-size--cell");
+      const packageLabel =
+        packageCell && testId
+          ? packageText(
+              el,
+              testId,
+              "title",
+              '[data-testid^="package-size-suggestion-badge-id-"]',
+            )
+          : "";
+      const label =
+        packageLabel ||
+        cleanText(
+          el.textContent ||
+            el.getAttribute("aria-label") ||
+            btnEl.value ||
+            resolveLabel(el),
+        );
       const key = `${testId || ""}|${label}`;
-      if ((!label && !testId) || label.length > 120 || seenBtns.has(key))
+      if (
+        (!label && !testId) ||
+        (!packageCell && label.length > 120) ||
+        seenBtns.has(key)
+      )
         continue;
       seenBtns.add(key);
       // Associate Vinted's generic reload prompt with a widget if the DOM exposes one.
@@ -479,9 +510,11 @@
       buttons.push({
         photo_ref: photoRefs.get(el),
         label,
-        selected: testId?.endsWith("-package-size--cell")
-          ? packageSelected(el)
-          : undefined,
+        selected: packageCell ? packageSelected(el) : undefined,
+        description:
+          packageCell && testId
+            ? packageText(el, testId, "content", 'button, [role="button"]')
+            : undefined,
         context_testids: contextIds,
         id: el.getAttribute("id"),
         data_testid: testId,

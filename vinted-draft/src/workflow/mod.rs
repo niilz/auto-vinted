@@ -354,7 +354,14 @@ pub fn extract_package_sizes(dom: &DomSnapshot) -> Vec<PackageSizeOption> {
                 cleaned[idx..].trim().to_owned(),
             )
         } else {
-            (cleaned.to_owned(), String::new())
+            (
+                cleaned.to_owned(),
+                btn["description"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+            )
         };
         out.push(PackageSizeOption {
             target_id: testid.to_owned(),
@@ -411,6 +418,24 @@ pub fn upload_photos_to_bridge(
     Ok(uploaded)
 }
 
+fn selected_package_ids(dom: &DomSnapshot) -> BTreeSet<&str> {
+    dom.buttons
+        .iter()
+        .chain(&dom.fields)
+        .filter_map(|item| {
+            let id = item["data_testid"].as_str()?;
+            let prefix = id.strip_suffix("-package-size--cell")?;
+            (!prefix.is_empty()
+                && prefix.bytes().all(|b| b.is_ascii_digit())
+                && item["invalid"] != true
+                && (item["selected"] == true
+                    || item["checked"] == true
+                    || item["checked"] == "true"))
+                .then_some(id)
+        })
+        .collect()
+}
+
 /// Checking a click receipt alone can silently accept Vinted's default size.
 fn confirm_package(
     bridge: &mut dyn WorkflowBridge,
@@ -418,12 +443,8 @@ fn confirm_package(
     target: &str,
 ) -> Result<(), Error> {
     let selected = |dom: &DomSnapshot| {
-        dom.buttons.iter().chain(&dom.fields).any(|item| {
-            item["data_testid"] == target
-                && (item["selected"] == true
-                    || item["checked"] == true
-                    || item["checked"] == "true")
-        })
+        let ids = selected_package_ids(dom);
+        ids.len() == 1 && ids.contains(target)
     };
     if selected(before) {
         return Ok(());
@@ -595,8 +616,22 @@ fn select_package_size_with_chooser(
     if options.is_empty() {
         return Ok(None);
     }
-    // Cell labels already include Vinted's size descriptions ("Für Artikel, die
-    // in einen Schuhkarton passen."), so no extra modal click is needed.
+    // Preserve Vinted's existing selection when no explicit size was requested.
+    // The recommendation badge is not evidence that the radio is checked.
+    let selected = selected_package_ids(&before);
+    if selected.len() == 1
+        && let Some(option) = options
+            .iter()
+            .find(|o| selected.contains(o.target_id.as_str()))
+        && !option.label.is_empty()
+    {
+        eprintln!(
+            "workflow: 📦 Paketgröße: bestehende Auswahl bestätigt ({})",
+            option.label
+        );
+        return Ok(Some(option.label.clone()));
+    }
+    // The cells already include Vinted's size descriptions, without a modal click.
     let Some(pick) = chooser.choose_package_size(&options, &[])? else {
         let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
         eprintln!(

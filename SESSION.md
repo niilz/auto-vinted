@@ -1,4 +1,0 @@
-- Bridge-Queue: `GET /commands/next` entnimmt einen Auftrag sofort; bei Verbindungsabbruch kann der Status dauerhaft `pending` bleiben. Abbruch-/Quittierungsverhalten robuster machen.
-- `/usr/local/cargo/registry` geht beim Neu-Erstellen des Devcontainers verloren; ein persistentes Volume in `devcontainer.json` hält `cargo --offline` über Rebuilds hinweg lauffähig.
-- Run-Audit- & Kosten-Logging: Pro Lauf strukturiertes Trace-Log (z. B. JSONL) mit jedem Jev-Aufruf (Zweck, Antwort, Wahrscheinlichkeiten, `usage`-Tokens) und jedem Agent/`--measure-cmd`-Aufruf (Eingabe, Entscheidung, Laufzeit) sowie optionaler Kosten-Zusammenfassung.
-- Hermes-Agent im Container/Host einrichten und mit `.agents/skills/vinted-draft/SKILL.md` + Google-OAuth verbinden.

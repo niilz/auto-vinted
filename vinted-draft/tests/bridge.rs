@@ -585,3 +585,118 @@ fn live_workflow_bridge_recovers_after_pre_enqueue_422_but_latches_on_timeout() 
     stop.store(true, std::sync::atomic::Ordering::Release);
     srv_handle.join().unwrap();
 }
+
+fn send_raw_http(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> (u16, String, String) {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).unwrap();
+
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+    assert!(
+        !head.to_ascii_lowercase().contains("access-control-allow"),
+        "bridge must never emit CORS allow headers"
+    );
+    let status: u16 = head
+        .lines()
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    (status, head.to_owned(), body.to_owned())
+}
+
+#[test]
+fn serves_userscript_for_violentmonkey_autoupdate_and_reports_expected_version() {
+    let dir = temp_out_dir("bridge-userscript-");
+    let server = BridgeServer::bind(BridgeConfig {
+        debug_snapshots: false,
+        token: TOKEN.parse().unwrap(),
+        addr: "127.0.0.1:0".into(),
+        out_dir: dir.path().to_path_buf(),
+    })
+    .unwrap();
+    let addr = server.local_addr();
+
+    let handle = thread::spawn(move || {
+        for _ in 0..6 {
+            server.serve_one().unwrap();
+        }
+    });
+
+    // 1. Direct browser navigation / Violentmonkey install URL (no token, no Origin).
+    let (status, head, body) = send_raw_http(addr, "GET", "/vinted-bridge.user.js", &[]);
+    assert_eq!(status, 200);
+    let head_lower = head.to_ascii_lowercase();
+    assert!(head_lower.contains("content-type: text/javascript; charset=utf-8"));
+    assert!(head_lower.contains("cache-control: no-store"));
+    assert!(head_lower.contains("x-content-type-options: nosniff"));
+    assert!(body.starts_with("// ==UserScript=="));
+    assert!(body.contains("@downloadURL  http://127.0.0.1:4720/vinted-bridge.user.js"));
+    assert!(body.contains("@updateURL    http://127.0.0.1:4720/vinted-bridge.user.js"));
+
+    // 2. Violentmonkey cache-buster query string + extension background Origin.
+    let (status, _, query_body) = send_raw_http(
+        addr,
+        "GET",
+        "/vinted-bridge.user.js?_=1734700000",
+        &[(
+            "Origin",
+            "moz-extension://11111111-2222-3333-4444-555555555555",
+        )],
+    );
+    assert_eq!(status, 200);
+    assert_eq!(query_body, body);
+
+    // 3. Reject cross-origin web page requests and non-GET/HEAD methods.
+    let (status, _, _) = send_raw_http(
+        addr,
+        "GET",
+        "/vinted-bridge.user.js",
+        &[("Origin", "https://evil.example")],
+    );
+    assert_eq!(status, 403);
+    let (status, _, _) = send_raw_http(addr, "POST", "/vinted-bridge.user.js", &[]);
+    assert_eq!(status, 403);
+    let (status, _, head_body) = send_raw_http(addr, "HEAD", "/vinted-bridge.user.js", &[]);
+    assert_eq!(status, 200);
+    assert!(head_body.is_empty());
+
+    // 4. Authenticated /commands/next advertises X-Vinted-Bridge-Version matching @version.
+    let expected_version = body
+        .lines()
+        .find_map(|line| line.strip_prefix("// @version").map(str::trim))
+        .expect("userscript @version header");
+    let (status, poll_head, _) = send_raw_http(
+        addr,
+        "GET",
+        "/commands/next",
+        &[
+            ("X-Vinted-Bridge", "1"),
+            ("X-Vinted-Token", TOKEN),
+            ("X-Vinted-Tab", "tab1"),
+        ],
+    );
+    assert_eq!(status, 204);
+    assert!(
+        poll_head
+            .to_ascii_lowercase()
+            .contains(&format!("x-vinted-bridge-version: {expected_version}")),
+        "missing version header in:\n{poll_head}"
+    );
+
+    handle.join().unwrap();
+}

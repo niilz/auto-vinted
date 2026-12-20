@@ -9,7 +9,7 @@ Ohne Variable erzeugt die Bridge wie bisher bei jedem Start einen neuen Schlüss
 ## Start und Kopplung
 
 1. `./scripts/setup.sh` und `./scripts/start-bridge.sh` im Devcontainer ausführen. Mit der Devcontainer-CLI das Docker-Portmapping **`127.0.0.1:4720:4720`** verwenden. Bei `docker ps` muss `127.0.0.1:4720->4720/tcp` stehen, nicht `0.0.0.0:4720->4720/tcp`. Kein Host-Netzwerk verwenden.
-2. In Firefox das aktuelle `vinted-bridge.user.js` in Violentmonkey installieren bzw. die alte Version ersetzen. Genau einen leeren Tab mit `https://www.vinted.de/items/new` öffnen.
+2. Bei laufender Bridge in Firefox `http://127.0.0.1:4720/vinted-bridge.user.js` öffnen und in Violentmonkey installieren bzw. aktualisieren. Für automatische Live-Updates während der Entwicklung im Violentmonkey-Installationsdialog **Track external edits** aktivieren; später reicht ein Klick auf **Violentmonkey-Menü → Userscript aktualisieren** (der gespeicherte Schlüssel bleibt erhalten). Genau einen leeren Tab mit `https://www.vinted.de/items/new` öffnen.
 3. Die beim Start genannte Datei `~/.local/state/auto-vinted/bridge.token` im Container lokal öffnen. Den Inhalt nur über das **Violentmonkey-Menü → Entwurfs-Bridge koppeln** im gewünschten Tab einfügen, niemals im Chat oder in Vinted. Die Zwischenablage anschließend leeren. Violentmonkey speichert den Schlüssel dauerhaft im Userscript-Speicher. Bei unverändertem Schlüssel verbinden sich neue Formulartabs automatisch.
 4. Agent starten, in Firefox prüfen und selbst speichern. Für einen neuen Artikel den alten Tab **nach der manuellen Prüfung und Speicherung schließen**, die Bridge mit `Ctrl+C` stoppen und neu starten. Der erste verbundene Tab bleibt bis zum Neustart gebunden.
 

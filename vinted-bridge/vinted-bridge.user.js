@@ -12,6 +12,8 @@
 // @inject-into  content
 // @noframes
 // @connect      127.0.0.1
+// @downloadURL  http://127.0.0.1:4720/vinted-bridge.user.js
+// @updateURL    http://127.0.0.1:4720/vinted-bridge.user.js
 // ==/UserScript==
 
 (function () {
@@ -26,6 +28,8 @@
   }
   let sessionToken = null;
   let tabId;
+  /** @type {string | null} */
+  let expectedServerVersion = null;
   const PANEL_ID = "vinted-draft-bridge-panel";
   const POLL_ACTIVE_MS = 200;
   const POLL_OFFLINE_MS = 2000;
@@ -107,6 +111,7 @@
         redirect: "error",
         headers: {
           "X-Vinted-Bridge": "1",
+          "X-Vinted-Bridge-Version": BRIDGE_VERSION,
           "X-Vinted-Token": sessionToken,
           "X-Vinted-Tab": (tabId ??= crypto.randomUUID()),
           ...(bodyObj ? { "Content-Type": "application/json" } : {}),
@@ -114,6 +119,13 @@
         data: bodyObj ? JSON.stringify(bodyObj) : undefined,
         timeout: 10000,
         onload(resp) {
+          const verMatch =
+            typeof resp.responseHeaders === "string"
+              ? resp.responseHeaders.match(
+                  /^x-vinted-bridge-version:\s*(\S+)/im,
+                )
+              : null;
+          expectedServerVersion = verMatch ? verMatch[1] : null;
           if (resp.status === 204) {
             resolve(null);
             return;
@@ -887,6 +899,7 @@
   function startAutonomousLoop(setStatus, setDotColor) {
     let timer = null;
     let connected = false;
+    let lastVersionWarning = "";
 
     async function tick() {
       let nextDelay = POLL_ACTIVE_MS;
@@ -895,9 +908,25 @@
         const job = await bridgeRequest("GET", "/commands/next");
         if (token !== sessionToken || token !== GM_getValue(TOKEN_KEY, null))
           throw new Error("Kopplung geändert.");
-        if (!connected) setStatus("Verbunden – warte auf Auftrag.");
+        const outdated =
+          expectedServerVersion && expectedServerVersion !== BRIDGE_VERSION
+            ? expectedServerVersion
+            : "";
+        if (outdated) {
+          if (!job || !job.id) {
+            setStatus(
+              `Update verfügbar (v${outdated}) – Menü → Userscript aktualisieren`,
+            );
+          }
+          setDotColor("#f59e0b");
+        } else {
+          if (!connected || lastVersionWarning) {
+            setStatus("Verbunden – warte auf Auftrag.");
+          }
+          setDotColor("#10b981");
+        }
+        lastVersionWarning = outdated;
         connected = true;
-        setDotColor("#10b981");
         if (job && job.id && job.command) {
           setStatus(
             `Führe aus (#${job.id}): ${job.command.op} ${job.command.target || job.command.filename || ""}…`,
@@ -1046,6 +1075,13 @@
       GM_deleteValue(TOKEN_KEY);
       dotEl.style.background = "#64748b";
       statusEl.textContent = "Bridge entkoppelt.";
+    });
+    GM_registerMenuCommand("Userscript aktualisieren", () => {
+      window.open(
+        `${DEFAULT_BRIDGE_URL}/vinted-bridge.user.js`,
+        "_blank",
+        "noopener,noreferrer",
+      );
     });
     watchPortals((msg) => {
       statusEl.textContent = msg;

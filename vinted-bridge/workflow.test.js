@@ -133,7 +133,7 @@ test(
     };
     const source = fs
       .readFileSync(path.join(__dirname, "vinted-bridge.user.js"), "utf8")
-      .replace("http://127.0.0.1:4720", url)
+      .replaceAll("http://127.0.0.1:4720", url)
       .replace(
         "  function mountPanel()",
         `sessionToken=token; sleep=async()=>{};Object.assign(globalThis,{bridgeRequest,executeCommand,extractDomSnapshot});\n  function mountPanel()`,

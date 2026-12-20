@@ -32,7 +32,7 @@ interface CliOptions {
   prompt?: string;
 }
 
-function parseArgs(argv: string[]): CliOptions {
+export function parseArgs(argv: string[]): CliOptions {
   const opts: CliOptions = {
     provider: process.env.VINTED_AGENT_PROVIDER ?? "openai",
     modelId: process.env.VINTED_AGENT_MODEL ?? "gpt-6.2-sol",
@@ -43,9 +43,14 @@ function parseArgs(argv: string[]): CliOptions {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    const nextValue = (errorMessage = `Wert fehlt für ${arg}`): string => {
+    const nextValue = (
+      errorMessage = `Wert fehlt für ${arg}`,
+      allowLeadingDash = false,
+    ): string => {
       const val = argv[++i];
-      if (!val) throw new Error(errorMessage);
+      if (!val || (!allowLeadingDash && val.startsWith("-"))) {
+        throw new Error(errorMessage);
+      }
       return val;
     };
     if (arg === "--resume") {
@@ -63,7 +68,7 @@ function parseArgs(argv: string[]): CliOptions {
     } else if (arg === "--price") {
       opts.price = nextValue();
     } else if (arg === "--prompt") {
-      opts.prompt = nextValue();
+      opts.prompt = nextValue(`Wert fehlt für ${arg}`, true);
     } else if (arg === "-h" || arg === "--help") {
       console.log(
         `Usage: ./scripts/run-agent.sh [--photo PFAD ...] [--price EUR] [--resume draft-ID] [--db PFAD.sqlite] [--provider openai] [--model gpt-6.2-sol] [--thinking medium] [--prompt "..."]`,
@@ -287,7 +292,12 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

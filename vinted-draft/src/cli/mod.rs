@@ -30,7 +30,6 @@ use vinted_draft::measure::{
     },
     grid::render_measurement_grids,
     measure_overview,
-    provider::{JevMeasurementProvider, MeasurementProvider},
 };
 use vinted_draft::workflow::{
     DraftWorkflowRequest, GridExportContext, LabelResolver, LiveWorkflowBridge, WorkflowBridge,

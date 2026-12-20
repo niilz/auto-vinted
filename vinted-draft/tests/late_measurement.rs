@@ -1,23 +1,12 @@
-use image::{Rgb, RgbImage};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
-    fs,
-    path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-    thread,
-    time::Duration,
+    path::Path,
 };
-use typesafe::{Client, RetryPolicy};
 use vinted_draft::bridge::DomSnapshot;
 use vinted_draft::category_tree::{CategoryChooser, CategoryOption, ChoicePick};
 use vinted_draft::measure::bridge::MeasurementField;
-use vinted_draft::measure::provider::{
-    JevMeasurementProvider, MeasurementProvider, ProvidedMeasurements,
-};
+use vinted_draft::measure::provider::{MeasurementProvider, ProvidedMeasurements};
 use vinted_draft::workflow::{
     DraftWorkflowRequest, WorkflowBridge, WorkflowHooks, run_draft_workflow,
 };
@@ -212,87 +201,5 @@ fn workflow_measures_only_after_category_reveals_required_dom_fields() {
             "text:measurement-width--input=46",
             "text:measurement-length--input=69",
         ]
-    );
-}
-
-#[test]
-fn jev_measurement_provider_bundles_all_required_fields_in_one_call_and_renders_overlay() {
-    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tmp");
-    fs::create_dir_all(&base).unwrap();
-    let dir = tempfile::Builder::new()
-        .prefix("late-meas-jev-")
-        .tempdir_in(base)
-        .unwrap();
-    let photo = dir.path().join("overview.jpg");
-    let overlay = dir.path().join("overlay.png");
-    RgbImage::from_fn(1000, 1000, |_, _| Rgb([70, 90, 60]))
-        .save(&photo)
-        .unwrap();
-
-    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
-    let client = Client::builder()
-        .base_url(format!("http://{}", server.server_addr()))
-        .api_key("offline-only")
-        .retry(RetryPolicy::none())
-        .build_blocking()
-        .unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let calls_srv = Arc::clone(&calls);
-
-    let handle = thread::spawn(move || {
-        let mut req = server
-            .recv_timeout(Duration::from_secs(8))
-            .unwrap()
-            .expect("missing SDK request");
-        calls_srv.fetch_add(1, Ordering::SeqCst);
-        let body: Value = serde_json::from_reader(req.as_reader()).unwrap();
-        let q = body["questions"].as_object().unwrap();
-        assert!(q.contains_key("width_visible"));
-        assert!(q.contains_key("width_span"));
-        assert!(q.contains_key("length_visible"));
-        assert!(q.contains_key("length_span"));
-
-        let resp = json!({
-            "model": "jev-1.14.0",
-            "usage": {"input_tokens": 20, "output_tokens": 10},
-            "answers": {
-                "width_visible": {"type": "noul", "noul": 0.91},
-                "width_span": {"type": "box", "confidence": 0.9, "box": {"left": 0.25, "top": 0.20, "right": 0.71, "bottom": 0.35}},
-                "length_visible": {"type": "noul", "noul": 0.95},
-                "length_span": {"type": "box", "confidence": 0.9, "box": {"left": 0.30, "top": 0.15, "right": 0.70, "bottom": 0.84}},
-            }
-        })
-        .to_string();
-        let header = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
-        req.respond(tiny_http::Response::from_string(resp).with_header(header))
-            .unwrap();
-    });
-
-    let mut provider =
-        JevMeasurementProvider::new(&client, &photo, 10.0, Some(overlay.clone())).unwrap();
-    let required = vec![
-        MeasurementField {
-            target_id: "measurement-width--input".into(),
-            key: "width".into(),
-            display_name: "Schulterweite".into(),
-            current_value: None,
-        },
-        MeasurementField {
-            target_id: "measurement-length--input".into(),
-            key: "length".into(),
-            display_name: "Länge".into(),
-            current_value: None,
-        },
-    ];
-
-    let provided = provider.measure_required(&required).unwrap();
-    handle.join().unwrap();
-
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert!((provided.values_cm["Schulterweite"] - 46.0).abs() < 0.5);
-    assert!((provided.values_cm["Länge"] - 69.0).abs() < 0.5);
-    assert!(
-        overlay.exists(),
-        "verification overlay PNG should be written"
     );
 }

@@ -83,11 +83,7 @@ pub(super) struct Create {
     #[arg(long)]
     pub overview: Option<PathBuf>,
     #[arg(long)]
-    pub px_per_cm: Option<f64>,
-    #[arg(long)]
     pub analysis: Option<PathBuf>,
-    #[arg(long)]
-    pub measure_overlay: Option<PathBuf>,
     #[arg(long,default_value=DEFAULT_ROOT_CATEGORY)]
     pub root: String,
     #[arg(long)]
@@ -131,9 +127,6 @@ pub(super) enum Action {
     },
     Photo {
         path: PathBuf,
-    },
-    Category {
-        label: String,
     },
     PackageSize {
         label: String,

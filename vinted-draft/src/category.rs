@@ -32,21 +32,6 @@ fn controls(dom: &DomSnapshot) -> BTreeSet<(&str, &str)> {
         .collect()
 }
 
-pub fn category_target<'a>(dom: &'a DomSnapshot, label: &str) -> Result<&'a str, &'static str> {
-    check_form(dom)?;
-    if dom.overlays.is_empty() || !dom.open_options.iter().any(|x| x["text"] == label) {
-        return Err("Option nicht im geöffneten Menü");
-    }
-    let mut matches = controls(dom).into_iter().filter(|(name, _)| *name == label);
-    let (_, id) = matches
-        .next()
-        .ok_or("Kein Kategorie-Control mit dieser Bezeichnung")?;
-    if matches.next().is_some() {
-        return Err("Kategorie-Control nicht eindeutig");
-    }
-    Ok(id)
-}
-
 pub fn verify_category_step(
     before: &DomSnapshot,
     after: &DomSnapshot,

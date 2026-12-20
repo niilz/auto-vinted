@@ -10,9 +10,7 @@ struct CreateArgs {
     url: String,
     timeout: Duration,
     overview_photo: Option<PathBuf>,
-    px_per_cm: Option<f64>,
     analysis_path: Option<PathBuf>,
-    measure_overlay: Option<PathBuf>,
     request: DraftWorkflowRequest,
 }
 
@@ -95,9 +93,7 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
         url: args.connection.url,
         timeout: Duration::from_secs(args.connection.timeout_secs),
         overview_photo: args.overview,
-        px_per_cm: args.px_per_cm,
         analysis_path: args.analysis,
-        measure_overlay: args.measure_overlay,
         request: DraftWorkflowRequest {
             photos: args.photos,
             root_category: args.root,
@@ -160,18 +156,6 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
             ruler_box: analysis.ruler_box,
             grid_dir: session.dir().join("measurement"),
         };
-        let mut jev_measurer = match parsed.px_per_cm {
-            Some(scale) => Some(JevMeasurementProvider::new(
-                &jev_client,
-                &overview_path,
-                scale,
-                parsed.measure_overlay,
-            )?),
-            _ => None,
-        };
-        let meas_provider = jev_measurer
-            .as_mut()
-            .map(|p| p as &mut dyn MeasurementProvider);
         let photos_for_mat = parsed.request.photos.clone();
         let mat_cfg = MaterialOptionsConfig::default();
         session.advance(DraftState::Prepared)?;
@@ -184,7 +168,7 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
                 condition_chooser: Some(&mut cond_chooser),
                 label_resolver: Some(&mut label_resolver),
                 package_size_chooser: Some(&mut pkg_chooser),
-                measurement_provider: meas_provider,
+                measurement_provider: None,
                 grid_export: Some(grid_export),
             },
             Some(|options: &[vinted_draft::materials::MaterialOption]| {

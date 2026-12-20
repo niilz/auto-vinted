@@ -35,7 +35,6 @@ impl<'a> JevPhoto<'a> {
 }
 
 pub(crate) struct PreparedUpload {
-    pub oriented: DynamicImage,
     pub original_size: [u32; 2],
     pub jpeg_bytes: Vec<u8>,
 }
@@ -120,7 +119,6 @@ pub(crate) fn prepare_upload_jpeg(
         UPLOAD_JPEG_QUALITY,
     ))?;
     Ok(PreparedUpload {
-        oriented,
         original_size,
         jpeg_bytes,
     })

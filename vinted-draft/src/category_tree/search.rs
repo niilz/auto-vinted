@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 pub(super) struct Menu {
     pub options: Vec<CategoryOption>,
     pub ranked: Vec<String>,
+    pub focus: Option<String>,
 }
 
 type Route = Vec<CategoryOption>;
@@ -174,14 +175,24 @@ impl Explorer<'_> {
             let Some(children) = self.children(&full, limit)? else {
                 continue;
             };
+            let mut deeper = vec![];
             for option in children {
                 let mut next = branch.clone();
                 next.push(option.clone());
                 if option.is_leaf {
                     routes.push(next)
                 } else if branch.len() < 2 {
-                    queue.push_back(next)
+                    deeper.push(next);
                 }
+            }
+            if branch.len() == 1 && menu.focus.as_deref() == Some(branch[0].label.as_str()) {
+                // Spend the next probe on the strongest ambiguous branch, not on
+                // a sibling that scored much lower in the live comparison.
+                for route in deeper.into_iter().rev() {
+                    queue.push_front(route);
+                }
+            } else {
+                queue.extend(deeper);
             }
         }
         self.candidates.extend(

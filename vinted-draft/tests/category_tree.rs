@@ -62,6 +62,7 @@ fn uncertain_category_compares_live_paths_before_clicking_any_leaf() {
         fn assess(&mut self, _: &[String], _: &[CategoryOption]) -> Result<Assessment, Error> {
             Ok(Assessment {
                 pick: None,
+                focus: None,
                 ranked: vec!["Hemden".into(), "Shirts".into()],
             })
         }
@@ -185,12 +186,14 @@ fn dead_end_backtracks_one_level_without_trying_a_leaf() {
             Ok(if path.len() == 1 {
                 Assessment {
                     pick: Some(pick("Jacken")),
+                    focus: None,
                     ranked: vec!["Jacken".into(), "Mäntel".into()],
                 }
             } else {
                 Assessment {
                     pick: None,
                     ranked: vec!["Jeansjacken".into()],
+                    focus: None,
                 }
             })
         }
@@ -252,6 +255,68 @@ fn dead_end_backtracks_one_level_without_trying_a_leaf() {
     .unwrap();
     assert_eq!(report.path, ["Damen", "Mäntel", "Trenchcoats"]);
     assert!(!bridge.clicks.contains(&"catalog-4".into()));
+}
+
+#[test]
+fn near_threshold_leaf_checks_exact_path_without_clicking_other_branches() {
+    use vinted_draft::category_tree::Assessment;
+    struct Focus(f64);
+    impl CategoryChooser for Focus {
+        fn choose(
+            &mut self,
+            _: &[String],
+            _: &[CategoryOption],
+        ) -> Result<Option<ChoicePick>, Error> {
+            panic!("no unrelated comparison")
+        }
+        fn assess(&mut self, _: &[String], _: &[CategoryOption]) -> Result<Assessment, Error> {
+            Ok(Assessment {
+                pick: None,
+                ranked: vec!["T-Shirts".into(), "Hemden".into()],
+                focus: Some(ChoicePick {
+                    label: "T-Shirts".into(),
+                    fits_probability: 0.67,
+                    choice_probability: 0.97,
+                }),
+            })
+        }
+        fn confirm_path(&mut self, path: &[String]) -> Result<Option<f64>, Error> {
+            assert_eq!(path, ["Herren", "T-Shirts"]);
+            Ok(Some(self.0))
+        }
+    }
+    let root = snap(
+        json!([{"id":"catalog-1","label":"Herren"}]),
+        json!([]),
+        json!([{"text":"Herren"}]),
+        json!([{}]),
+    );
+    let menu = snap(
+        json!([]),
+        json!([{"role":"radio","id":"catalog-2","label":"T-Shirts"},{"role":"radio","id":"catalog-3","label":"Hemden"}]),
+        json!([{"text":"T-Shirts"},{"text":"Hemden"}]),
+        json!([{}]),
+    );
+    let done = snap(
+        json!([{"data_testid":"catalog-select-dropdown-input","label":"T-Shirts"}]),
+        json!([]),
+        json!([]),
+        json!([]),
+    );
+    let mut bridge = QueueBridge::new(vec![root.clone(), menu.clone(), done]);
+    let result = select_category_tree(&mut bridge, &mut Focus(0.82), &Default::default()).unwrap();
+    assert_eq!(result.path, ["Herren", "T-Shirts"]);
+    assert_eq!(bridge.clicks, ["catalog-1", "catalog-2"]);
+    let mut bridge = QueueBridge::new(vec![root, menu]);
+    let err = select_category_tree(&mut bridge, &mut Focus(0.69), &Default::default()).unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<vinted_draft::category_tree::Unresolved>()
+            .unwrap()
+            .0
+            .len(),
+        2
+    );
+    assert_eq!(bridge.clicks, ["catalog-1"]);
 }
 
 struct FakeChooser {
@@ -479,7 +544,7 @@ fn jev_category_chooser_bundles_noul_and_choice_and_suppresses_low_confidence() 
     let calls_srv = Arc::clone(&calls);
 
     let handle = thread::spawn(move || {
-        for step in 0..2 {
+        for step in 0..3 {
             let mut req = server
                 .recv_timeout(Duration::from_secs(8))
                 .unwrap()
@@ -488,9 +553,17 @@ fn jev_category_chooser_bundles_noul_and_choice_and_suppresses_low_confidence() 
             let body: Value = serde_json::from_reader(req.as_reader()).unwrap();
             let q = &body["questions"];
             assert_eq!(q["fits"]["type"], "noul");
-            assert_eq!(q["category"]["type"], "choice");
-            let fits_p = if step == 0 { 0.94 } else { 0.45 };
-            let resp = json!({
+            if step == 2 {
+                assert_eq!(
+                    body["state"]["category_path"],
+                    "Herren > Kleidung > T-Shirts"
+                );
+                assert!(q["category"].is_null());
+            } else {
+                assert_eq!(q["category"]["type"], "choice");
+            }
+            let fits_p = if step == 1 { 0.67 } else { 0.94 };
+            let mut resp = json!({
                 "model": "jev-1.14.0",
                 "usage": {"input_tokens": 20, "output_tokens": 10},
                 "answers": {
@@ -502,10 +575,12 @@ fn jev_category_chooser_bundles_noul_and_choice_and_suppresses_low_confidence() 
                         "confidence": 0.93
                     }
                 }
-            })
-            .to_string();
+            });
+            if step == 2 {
+                resp["answers"].as_object_mut().unwrap().remove("category");
+            }
             let header = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
-            req.respond(tiny_http::Response::from_string(resp).with_header(header))
+            req.respond(tiny_http::Response::from_string(resp.to_string()).with_header(header))
                 .unwrap();
         }
     });
@@ -528,12 +603,19 @@ fn jev_category_chooser_bundles_noul_and_choice_and_suppresses_low_confidence() 
     assert_eq!(picked.label, "Kleidung");
     assert!(picked.fits_probability >= 0.9);
 
-    // Second call returns fits=0.45 -> must return None instead of forcing a guess.
-    let uncertain = chooser.choose(&["Herren".into()], &opts).unwrap();
-    assert!(uncertain.is_none());
+    // Just below the pass threshold, preserve the strong candidate as a hint only.
+    let uncertain = chooser.assess(&["Herren".into()], &opts).unwrap();
+    assert!(uncertain.pick.is_none());
+    assert_eq!(uncertain.focus.unwrap().label, "Kleidung");
+    assert_eq!(
+        chooser
+            .confirm_path(&["Herren".into(), "Kleidung".into(), "T-Shirts".into()])
+            .unwrap(),
+        Some(0.94)
+    );
 
     handle.join().unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
 }
 
 #[test]

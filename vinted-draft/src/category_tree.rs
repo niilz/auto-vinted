@@ -77,6 +77,8 @@ impl Default for CategoryTreeConfig {
 pub struct Assessment {
     pub pick: Option<ChoicePick>,
     pub ranked: Vec<String>,
+    /// A near miss worth checking more specifically, not permission to click.
+    pub focus: Option<ChoicePick>,
 }
 
 /// Decision oracle selecting one label from the currently visible Vinted options.
@@ -85,7 +87,11 @@ pub trait CategoryChooser {
         Ok(Assessment {
             pick: self.choose(path, options)?,
             ranked: vec![],
+            focus: None,
         })
+    }
+    fn confirm_path(&mut self, _path: &[String]) -> Result<Option<f64>, Error> {
+        Ok(None)
     }
     fn choose(
         &mut self,
@@ -99,6 +105,21 @@ pub trait CategoryChooser {
 pub use crate::images::JevPhoto as JevCategoryChooser;
 
 impl CategoryChooser for JevCategoryChooser<'_> {
+    fn confirm_path(&mut self, path: &[String]) -> Result<Option<f64>, Error> {
+        let question = Noul::new(
+            "Is the main garment in `photo` appropriately classified under the exact Vinted taxonomy path in `category_path`? Judge the garment type itself, regardless of packaging, fabric or condition.",
+        );
+        let response = self
+            .client
+            .system_one(
+                json!({"photo":"img-cat-01","category_path":path.join(" > ")}),
+                Questions::new().with("fits", question),
+            )
+            .model(MODEL)
+            .image("img-cat-01", self.asset())
+            .send_once("category_path")?;
+        Ok(Some(response.noul("fits").ok_or("Antwort ohne fits")?.noul))
+    }
     fn choose(
         &mut self,
         path_so_far: &[String],
@@ -115,6 +136,7 @@ impl CategoryChooser for JevCategoryChooser<'_> {
             return Ok(Assessment {
                 pick: None,
                 ranked: vec![],
+                focus: None,
             });
         }
         let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
@@ -172,7 +194,22 @@ impl CategoryChooser for JevCategoryChooser<'_> {
             "{}",
             json!({"event":"category.decision","fits":fits,"confidence":choice_prob,"confirmed":pick.is_some()})
         );
-        Ok(Assessment { pick, ranked })
+        // Route only strong, near-threshold disagreements to a focused check.
+        // These routing bounds never authorize the final selection.
+        let focus = (pick.is_none()
+            && (0.60..CONFIRMED_THRESHOLD).contains(&fits)
+            && choice_prob >= 0.90
+            && labels.contains(&choice.choice.as_str()))
+        .then(|| ChoicePick {
+            label: choice.choice.clone(),
+            fits_probability: fits,
+            choice_probability: choice_prob,
+        });
+        Ok(Assessment {
+            pick,
+            ranked,
+            focus,
+        })
     }
 }
 
@@ -282,7 +319,43 @@ pub fn select_category_tree(
         } else {
             let opt_preview: Vec<&str> = options.iter().take(6).map(|o| o.label.as_str()).collect();
             let suffix = if options.len() > 6 { ", …" } else { "" };
-            let Assessment { pick, ranked } = chooser.assess(&path, &options)?;
+            let Assessment {
+                mut pick,
+                ranked,
+                focus,
+            } = chooser.assess(&path, &options)?;
+            let mut source = "jev";
+            if pick.is_none()
+                && let Some(candidate) = &focus
+                && options
+                    .iter()
+                    .any(|o| o.is_leaf && o.label == candidate.label)
+            {
+                // A leaf has no children. Resolve the specific disagreement before
+                // spending browser roundtrips on unrelated branches.
+                let mut exact_path = path.clone();
+                exact_path.push(candidate.label.clone());
+                let fits = chooser.confirm_path(&exact_path)?;
+                eprintln!(
+                    "{}",
+                    json!({"event":"category.search","reason":"focused_leaf"})
+                );
+                if let Some(fits) = fits {
+                    let confirmed = fits >= CONFIRMED_THRESHOLD
+                        && candidate.choice_probability >= CONFIRMED_THRESHOLD;
+                    eprintln!(
+                        "{}",
+                        json!({"event":"category.decision","fits":fits,"confidence":candidate.choice_probability,"confirmed":confirmed})
+                    );
+                    if confirmed {
+                        pick = Some(ChoicePick {
+                            fits_probability: fits,
+                            ..candidate.clone()
+                        });
+                        source = "jev_focused_path";
+                    }
+                }
+            }
             let Some(pick) = pick else {
                 eprintln!(
                     "workflow: 🗂 Kategorie Ebene {level}: unsicher (Optionen: {}{suffix})",
@@ -294,7 +367,11 @@ pub fn select_category_tree(
                         chooser,
                         config,
                         steps,
-                        search::Menu { options, ranked },
+                        search::Menu {
+                            options,
+                            ranked,
+                            focus: focus.map(|p| p.label),
+                        },
                         previous,
                     );
                 }
@@ -323,10 +400,11 @@ pub fn select_category_tree(
             previous = Some(search::Menu {
                 options: options.clone(),
                 ranked,
+                focus: None,
             });
             (
                 matched.clone(),
-                "jev".to_owned(),
+                source.to_owned(),
                 Some(pick.fits_probability),
                 Some(pick.choice_probability),
             )

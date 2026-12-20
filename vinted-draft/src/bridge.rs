@@ -48,7 +48,9 @@ pub fn default_listener_addr() -> &'static str {
 
 const BRIDGE_MARKER_HEADER: &str = "X-Vinted-Bridge";
 const BRIDGE_MARKER_VALUE: &str = "1";
+const BRIDGE_VERSION_HEADER: &str = "X-Vinted-Bridge-Version";
 const ALLOWED_ORIGIN: &str = "https://www.vinted.de";
+const EMBEDDED_USERSCRIPT: &str = include_str!("../../vinted-bridge/vinted-bridge.user.js");
 // 12 MiB accommodates base64-encoded garment photos while bounding memory usage.
 const MAX_BODY_BYTES: usize = 12 * 1024 * 1024;
 mod queue;
@@ -251,11 +253,58 @@ pub fn validate_command(cmd: &BrowserCommand) -> Result<(), &'static str> {
     }
 }
 
+struct CachedUserscript {
+    modified: Option<SystemTime>,
+    source: String,
+    version: String,
+}
+
+impl CachedUserscript {
+    fn load() -> Self {
+        let mut cached = Self {
+            modified: None,
+            source: EMBEDDED_USERSCRIPT.to_owned(),
+            version: parse_userscript_version(EMBEDDED_USERSCRIPT),
+        };
+        cached.refresh();
+        cached
+    }
+
+    // Re-read the repository userscript only when its mtime changes so Violentmonkey's
+    // "Track external edits" sees live edits immediately without 5 Hz disk reads.
+    fn refresh(&mut self) {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../vinted-bridge/vinted-bridge.user.js");
+        let Ok(mtime) = fs::metadata(&path).and_then(|meta| meta.modified()) else {
+            return;
+        };
+        if self.modified == Some(mtime) {
+            return;
+        }
+        if let Ok(source) = fs::read_to_string(&path) {
+            self.version = parse_userscript_version(&source);
+            self.source = source;
+            self.modified = Some(mtime);
+        }
+    }
+}
+
+fn parse_userscript_version(source: &str) -> String {
+    source
+        .lines()
+        .take_while(|line| !line.starts_with("// ==/UserScript=="))
+        .find_map(|line| line.strip_prefix("// @version").map(str::trim))
+        .filter(|ver| !ver.is_empty())
+        .unwrap_or("0.0.0")
+        .to_owned()
+}
+
 pub struct BridgeServer {
     server: Server,
     local_addr: SocketAddr,
     config: BridgeConfig,
     queue: Mutex<CommandQueue>,
+    userscript: Mutex<CachedUserscript>,
 }
 
 impl BridgeServer {
@@ -272,6 +321,7 @@ impl BridgeServer {
             local_addr,
             config,
             queue: Mutex::new(CommandQueue::default()),
+            userscript: Mutex::new(CachedUserscript::load()),
         })
     }
 
@@ -308,12 +358,19 @@ impl BridgeServer {
     }
 
     fn handle_request(&self, req: Request) {
+        let raw_url = req.url().to_owned();
+        let path = raw_url.split('?').next().unwrap_or(raw_url.as_str());
+        if path == "/vinted-bridge.user.js" {
+            self.handle_userscript_download(req);
+            return;
+        }
+
         if !is_allowed_bridge_request(&req, &self.config.token) {
             respond_json(req, 403, &json!({"error": "forbidden"}));
             return;
         }
 
-        let url = req.url().to_owned();
+        let url = raw_url;
         if url == "/commands"
             || (url.starts_with("/commands/")
                 && !matches!(url.as_str(), "/commands/next" | "/commands/result"))
@@ -350,7 +407,15 @@ impl BridgeServer {
             }
         }
         match (req.method(), url.as_str()) {
-            (&Method::Get, "/health") => respond_json(req, 200, &json!({"ok": true})),
+            (&Method::Get, "/health") => {
+                let version = self.expected_userscript_version();
+                respond_json_with_headers(
+                    req,
+                    200,
+                    &json!({"ok": true}),
+                    &[(BRIDGE_VERSION_HEADER, version.as_str())],
+                );
+            }
             (&Method::Post, "/dom") => self.handle_dom_upload(req),
             (&Method::Post, "/commands") => self.handle_enqueue_command(req),
             (&Method::Get, "/commands/next") => self.handle_pop_command(req),
@@ -423,17 +488,83 @@ impl BridgeServer {
     }
 
     fn handle_pop_command(&self, req: Request) {
+        let version = self.expected_userscript_version();
         let next = self
             .queue
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .pop_next();
         match next {
-            Some(queued) => respond_json(req, 200, &queued),
+            Some(queued) => respond_json_with_headers(
+                req,
+                200,
+                &queued,
+                &[(BRIDGE_VERSION_HEADER, version.as_str())],
+            ),
             None => {
-                let _ = req.respond(Response::empty(StatusCode(204)));
+                let mut resp = Response::empty(StatusCode(204));
+                if let Ok(hdr) =
+                    Header::from_bytes(BRIDGE_VERSION_HEADER.as_bytes(), version.as_bytes())
+                {
+                    resp = resp.with_header(hdr);
+                }
+                let _ = req.respond(resp);
             }
         }
+    }
+
+    fn expected_userscript_version(&self) -> String {
+        let mut cached = self.userscript.lock().unwrap_or_else(|e| e.into_inner());
+        cached.refresh();
+        cached.version.clone()
+    }
+
+    fn handle_userscript_download(&self, req: Request) {
+        let is_allowed_origin = req
+            .headers()
+            .iter()
+            .filter(|h| h.field.equiv("Origin"))
+            .all(|h| {
+                let v = h.value.as_str();
+                v.is_empty()
+                    || v.starts_with("moz-extension://")
+                    || v.starts_with("chrome-extension://")
+            });
+        if !matches!(req.method(), &Method::Get | &Method::Head) || !is_allowed_origin {
+            respond_json(req, 403, &json!({"error": "forbidden"}));
+            return;
+        }
+
+        let source = {
+            let mut cached = self.userscript.lock().unwrap_or_else(|e| e.into_inner());
+            cached.refresh();
+            cached.source.clone()
+        };
+        let static_headers: &[(&[u8], &[u8])] = &[
+            (b"Content-Type", b"text/javascript; charset=utf-8"),
+            (b"Cache-Control", b"no-store"),
+            (b"X-Content-Type-Options", b"nosniff"),
+            (b"Cross-Origin-Resource-Policy", b"same-origin"),
+        ];
+        if req.method() == &Method::Head {
+            let mut resp = Response::empty(StatusCode(200));
+            for &(name, val) in static_headers {
+                if let Ok(hdr) = Header::from_bytes(name, val) {
+                    resp = resp.with_header(hdr);
+                }
+            }
+            let _ = req.respond(resp);
+            return;
+        }
+        let mut resp = Response::from_string(source)
+            .with_status_code(StatusCode(200))
+            .with_chunked_threshold(usize::MAX);
+        for &(name, val) in static_headers {
+            if let Ok(hdr) = Header::from_bytes(name, val) {
+                resp = resp.with_header(hdr);
+            }
+        }
+        let _ = req.respond(resp);
     }
 
     fn handle_command_result(&self, mut req: Request) {
@@ -766,10 +897,24 @@ fn sanitize_slug(note: &str) -> String {
 }
 
 fn respond_json<T: Serialize>(req: Request, status: u16, payload: &T) {
+    respond_json_with_headers(req, status, payload, &[]);
+}
+
+fn respond_json_with_headers<T: Serialize>(
+    req: Request,
+    status: u16,
+    payload: &T,
+    extra_headers: &[(&str, &str)],
+) {
     let body = serde_json::to_string(payload).unwrap_or_else(|_| "{}".into());
     let mut response = Response::from_string(body).with_status_code(StatusCode(status));
     if let Ok(header) = Header::from_bytes(b"Content-Type", b"application/json; charset=utf-8") {
         response = response.with_header(header);
+    }
+    for &(name, value) in extra_headers {
+        if let Ok(header) = Header::from_bytes(name.as_bytes(), value.as_bytes()) {
+            response = response.with_header(header);
+        }
     }
     let _ = req.respond(response);
 }

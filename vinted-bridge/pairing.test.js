@@ -140,3 +140,83 @@ test("Violentmonkey remembers pairing, reports reconnection and forgets the toke
   await new Promise(setImmediate);
   assert.equal(requests.length, 2);
 });
+
+test("userscript warns on server version mismatch and exposes update menu command", async () => {
+  const storage = new Map([["bridgeToken", token]]);
+  const sentVersions = [];
+  const openedUrls = [];
+  let serverVersionHeader = "x-vinted-bridge-version: 9.9.9\r\n";
+  const source = fs.readFileSync(
+    path.join(__dirname, "vinted-bridge.user.js"),
+    "utf8",
+  );
+  const currentVersion = source.match(/^\/\/ @version\s+(\S+)/m)[1];
+
+  const menu = new Map();
+  const status = {};
+  const dot = { style: {} };
+  let tick;
+  const shadowRoot = {
+    querySelector: (id) => (id === "#vd-status" ? status : dot),
+  };
+  const panel = {
+    style: {},
+    attachShadow: () => shadowRoot,
+  };
+  const window = {
+    location: new URL("https://www.vinted.de/items/new"),
+    open: (...args) => openedUrls.push(args),
+    setTimeout: (fn) => {
+      tick = fn;
+    },
+  };
+
+  vm.runInNewContext(
+    source.replace(
+      "function watchPortals(setStatus) {",
+      "function watchPortals(setStatus) {return;",
+    ),
+    {
+      window,
+      crypto,
+      document: {
+        getElementById: () => null,
+        createElement: () => panel,
+        body: { appendChild() {} },
+      },
+      GM_registerMenuCommand: (name, fn) => menu.set(name, fn),
+      GM_setValue: (k, v) => storage.set(k, v),
+      GM_getValue: (k, d) => storage.get(k) ?? d,
+      GM_deleteValue: (k) => storage.delete(k),
+      GM_xmlhttpRequest: (req) => {
+        sentVersions.push(req.headers["X-Vinted-Bridge-Version"]);
+        req.onload({
+          status: 204,
+          responseHeaders: serverVersionHeader,
+        });
+      },
+    },
+  );
+
+  await new Promise(setImmediate);
+  assert.equal(sentVersions[0], currentVersion);
+  assert.match(status.textContent, /Update verfügbar \(v9\.9\.9\)/);
+  assert.equal(dot.style.background, "#f59e0b");
+
+  const updateCmd = menu.get("Userscript aktualisieren");
+  assert.equal(typeof updateCmd, "function");
+  updateCmd();
+  assert.deepEqual(openedUrls, [
+    [
+      "http://127.0.0.1:4720/vinted-bridge.user.js",
+      "_blank",
+      "noopener,noreferrer",
+    ],
+  ]);
+
+  // Once Violentmonkey updates (or server matches current version), status returns to green.
+  serverVersionHeader = `x-vinted-bridge-version: ${currentVersion}\r\n`;
+  await tick();
+  assert.equal(status.textContent, "Verbunden – warte auf Auftrag.");
+  assert.equal(dot.style.background, "#10b981");
+});

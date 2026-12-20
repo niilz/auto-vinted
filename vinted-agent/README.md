@@ -44,7 +44,7 @@ Jev bewertet zunächst das aktuelle Menü. Bei Unsicherheit erkundet Rust bis zu
 
 Bei verbleibender Unsicherheit erhält der Agent nummerierte Pfade, sofern vorhanden. Die automatische Fortsetzung gilt nur für den laufenden Entwurf. Eine abgebrochene Fortsetzung nicht blind wiederholen: `--resume` dient weiterhin zur Live-Prüfung und Einzelkorrektur.
 
-Ab der Bindung an einen Entwurf werden die bis dahin gepufferten und alle folgenden Ereignisse in `events.jsonl` protokolliert. Keine Eingabetexte, Foto- oder DOM-Inhalte. `performance.json` fasst den letzten Agent-Prozess bis zur letzten Antwort zusammen. `--resume` beginnt eine neue `invocation` im gleichen Ereignisprotokoll. Zeiten in Millisekunden; Modellzeiten sind Beobachtungen aus `pi.live`, keine reine API-Latenz. Parallel laufende Aktionen überlappen sich. `cost_usd` betrifft nur das Agent-Modell.
+Ab der Bindung an einen Entwurf werden die bis dahin gepufferten und alle folgenden Ereignisse in `events.jsonl` protokolliert. Keine Eingabetexte, Foto- oder DOM-Inhalte. `performance.json` fasst den letzten Agent-Prozess bis zur letzten Antwort zusammen. `--resume` beginnt eine neue `invocation` im gleichen Ereignisprotokoll. Zeiten in Millisekunden; Modellzeiten sind Beobachtungen aus `pi.live`, keine reine API-Latenz. Parallel laufende Aktionen überlappen sich. `cost_usd` und `tokens` betreffen nur das Agent-Modell und nur diese Prozessinvokation. Frühere SQLite-Turns werden nicht erneut als Kosten gezählt; neu verarbeitete Cache-Tokens zählen weiterhin.
 
 ```bash
 # Aus dem Repository-Stamm: Läufe vergleichen und Kategorieentscheidungen ansehen.

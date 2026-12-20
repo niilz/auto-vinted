@@ -3,6 +3,11 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { VintedCliRunner } from "./vinted-extension.js";
 
+type ModelTotals = Record<
+  string,
+  { totalTokens?: number; cost?: { total?: number } }
+>;
+
 const elapsed = (since: number) => Math.round(performance.now() - since);
 const code = (name: unknown) =>
   typeof name === "string" && /^[a-z_][a-z_-]{0,48}$/.test(name)
@@ -185,20 +190,28 @@ export class DraftTrace {
       }
     };
   }
-  finish(
-    models: Record<string, { totalTokens?: number; cost?: { total?: number } }>,
-  ) {
+  finish(models: ModelTotals, baseline: ModelTotals = {}) {
     this.endGeneration();
-    const values = Object.values(models);
+    // A reused SQLite store keeps earlier conversations in harness usage.
+    const values = Object.entries(models).map(([key, current]) => ({
+      tokens: Math.max(
+        0,
+        (current.totalTokens ?? 0) - (baseline[key]?.totalTokens ?? 0),
+      ),
+      cost: Math.max(
+        0,
+        (current.cost?.total ?? 0) - (baseline[key]?.cost?.total ?? 0),
+      ),
+    }));
+    const usage = {
+      tokens: values.reduce((n, m) => n + m.tokens, 0),
+      cost_usd: values.reduce((n, m) => n + m.cost, 0),
+    };
     this.emit(
       "summary",
-      {
-        ...this.stats,
-        elapsed_ms: elapsed(this.start),
-        tokens: values.reduce((n, m) => n + (m.totalTokens ?? 0), 0),
-        cost_usd: values.reduce((n, m) => n + (m.cost?.total ?? 0), 0),
-      },
+      { ...this.stats, elapsed_ms: elapsed(this.start), ...usage },
       true,
     );
+    return usage;
   }
 }

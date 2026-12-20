@@ -49,7 +49,10 @@ test("trace retains pre-binding events and counts observations without recording
   );
   active = dir;
   trace.tool("abc", "vinted_create", "done");
-  trace.finish({ model: { totalTokens: 300, cost: { total: 0.01 } } });
+  trace.finish(
+    { model: { totalTokens: 1300, cost: { total: 0.11 } } },
+    { model: { totalTokens: 1000, cost: { total: 0.1 } } },
+  );
   const events = fs.readFileSync(path.join(dir, "events.jsonl"), "utf8");
   assert.ok(!events.includes("sensitive"));
   assert.ok(events.includes("category.decision"));
@@ -61,6 +64,7 @@ test("trace retains pre-binding events and counts observations without recording
   assert.equal(report.jev_ms, 100);
   assert.equal(report.bridge_commands, 1);
   assert.equal(report.tokens, 300);
+  assert.ok(Math.abs(report.cost_usd - 0.01) < 1e-10);
   assert.equal(report.image_ms, 45);
   assert.ok(events.includes("backtrack"));
   assert.equal(fs.statSync(path.join(dir, "events.jsonl")).mode & 0o777, 0o600);

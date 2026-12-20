@@ -147,6 +147,7 @@ async function main(): Promise<void> {
     ? await openNodeSqliteStorage(opts.dbPath)
     : new MemoryStorage();
   const harness = await Harness.open(storage, { models, registry }, context);
+  const usageBaseline = (await harness.usage(context)).models;
 
   const root = await harness.root(context, {
     agent: {
@@ -265,10 +266,10 @@ async function main(): Promise<void> {
       );
     }
     const usage = await harness.usage(context);
-    trace.finish(usage.models);
+    const invocationUsage = trace.finish(usage.models, usageBaseline);
     if (binding.dir)
       logStep("Laufzeiten: events.jsonl und performance.json im Draft-Ordner");
-    console.log(`[Usage] ${JSON.stringify(usage.models)}`);
+    console.log(`[Usage] ${JSON.stringify(invocationUsage)}`);
   };
 
   try {

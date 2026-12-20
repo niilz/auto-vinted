@@ -72,7 +72,8 @@ test("Violentmonkey remembers pairing, reports reconnection and forgets the toke
     path.join(__dirname, "vinted-bridge.user.js"),
     "utf8",
   );
-  function open() {
+  const launches = [];
+  function open(hash = "") {
     const menu = new Map();
     const status = {};
     let tick;
@@ -87,7 +88,7 @@ test("Violentmonkey remembers pairing, reports reconnection and forgets the toke
       },
     };
     const window = {
-      location: new URL("https://www.vinted.de/items/new"),
+      location: new URL("https://www.vinted.de/items/new" + hash),
       prompt: () => token,
       setTimeout: (fn) => {
         tick = fn;
@@ -103,6 +104,7 @@ test("Violentmonkey remembers pairing, reports reconnection and forgets the toke
         crypto,
         document: {
           getElementById: () => null,
+          querySelector: () => ({}),
           createElement: () => panel,
           body: { appendChild() {} },
         },
@@ -111,6 +113,7 @@ test("Violentmonkey remembers pairing, reports reconnection and forgets the toke
         GM_getValue: (k, d) => storage.get(k) ?? d,
         GM_deleteValue: (k) => storage.delete(k),
         GM_xmlhttpRequest: (req) => {
+          launches.push(req.headers["X-Vinted-Launch"]);
           requests.push(req.headers["X-Vinted-Token"]);
           req.onload({ status: 204 });
         },
@@ -129,8 +132,10 @@ test("Violentmonkey remembers pairing, reports reconnection and forgets the toke
     first.window.prompt = () => bad;
     pair();
   }
-  const next = open();
+  const ticket = "a".repeat(32);
+  const next = open("#auto-vinted-" + ticket);
   await new Promise(setImmediate);
+  assert.deepEqual(launches, [undefined, ticket]);
   assert.deepEqual(requests, [token, token]);
   next.menu.get("Bridge entkoppeln")();
   assert.equal(storage.size, 0);

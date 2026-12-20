@@ -39,8 +39,8 @@ impl SessionToken {
             .map_err(|_| "Bridge-Schlüssel fehlt. Zuerst start-bridge.sh ausführen.")?
             .parse()?)
     }
-    pub(super) fn install(&self) -> Result<PathBuf, Error> {
-        let path = Self::path()?;
+    pub(super) fn install(&self, name: &str) -> Result<PathBuf, Error> {
+        let path = Self::path()?.with_file_name(name);
         let dir = path.parent().ok_or("Bridge-Verzeichnis fehlt")?;
         fs::create_dir_all(dir)?;
         // Atomic replacement with a new private inode (0600 on Unix) on every start.

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <title>Vinted-Testtabs</title>
+    <script src="popup.js" defer></script>
+  </head>
+  <body>
+    <h3>Neue Vinted-Testtabs</h3>
+    <p id="status" role="status">Prüfe Verbindung …</p>
+    <form autocomplete="off">
+      <label
+        >Tab-Schlüssel aus tabs.token
+        <input
+          type="password"
+          required
+          pattern="[0-9a-f]{64}"
+          autocomplete="off"
+          size="32"
+      /></label>
+      <p>
+        <button>Koppeln</button>
+        <button type="button" id="stop">Trennen</button>
+      </p>
+    </form>
+  </body>
+</html>

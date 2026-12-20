@@ -20,12 +20,14 @@ import {
   createVintedExtension,
   defaultRunner,
   formatRunOutput,
+  type VintedCliRunner,
 } from "./vinted-extension.js";
 import { DraftBinding, pairing, assertProtocol } from "./resume.js";
 import { isEmptyDraftSnapshot, type DomSnapshot } from "./snapshot.js";
 
 interface CliOptions {
   once?: boolean;
+  newTab?: boolean;
   dbPath?: string;
   resume?: string;
   provider: string;
@@ -57,7 +59,9 @@ export function parseArgs(argv: string[]): CliOptions {
       }
       return val;
     };
-    if (arg === "--once") {
+    if (arg === "--new-tab") {
+      opts.newTab = true;
+    } else if (arg === "--once") {
       opts.once = true;
     } else if (arg === "--resume") {
       opts.resume = nextValue("Entwurfskennung fehlt");
@@ -77,13 +81,14 @@ export function parseArgs(argv: string[]): CliOptions {
       opts.prompt = nextValue(`Wert fehlt für ${arg}`, true);
     } else if (arg === "-h" || arg === "--help") {
       console.log(
-        `Usage: ./scripts/run-agent.sh [--once] [--photo PFAD ...] [--price EUR] [--resume draft-ID] [--db PFAD.sqlite] [--provider openai] [--model gpt-6.2-sol] [--thinking medium] [--prompt "..."]`,
+        `Usage: ./scripts/run-agent.sh [--once [--new-tab]] [--photo PFAD ...] [--price EUR] [--resume draft-ID] [--db PFAD.sqlite] [--provider openai] [--model gpt-6.2-sol] [--thinking medium] [--prompt "..."]`,
       );
       process.exit(0);
     } else {
       throw new Error(`Unbekanntes Argument: ${arg}`);
     }
   }
+  if (opts.newTab && !opts.once) throw new Error("--new-tab erfordert --once.");
   if (opts.once && opts.resume)
     throw new Error(
       "--once startet einen neuen Entwurf und ist nicht mit --resume kombinierbar.",
@@ -144,14 +149,38 @@ function logStep(message: string): void {
   console.error(`[${clock()}] ${message}`);
 }
 
+export async function withNewTab(
+  run: VintedCliRunner,
+  cwd: string,
+  execute: (initial: string) => Promise<void>,
+): Promise<void> {
+  // Use the same run ID for the entire lease. Even a failed inspection may
+  // have reserved a tab. Never fall back to inspecting an arbitrary open tab.
+  let completed = false;
+  try {
+    const initial = formatRunOutput(
+      await run(["bridge-exec", "--timeout-secs", "45", "open-tab"], cwd),
+    );
+    await execute(initial);
+    completed = true;
+  } finally {
+    try {
+      formatRunOutput(await run(["bridge-exec", "finish-tab"], cwd));
+    } catch (error) {
+      logStep(
+        "Tab-Freigabe nicht bestätigt. Bridge vor dem nächsten Lauf prüfen.",
+      );
+      if (completed) throw error;
+    }
+  }
+}
+
 async function main(): Promise<void> {
   // New SQLite transcripts and their sidecars may include private photographs.
   if (process.platform !== "win32") process.umask(0o077);
   const here = path.dirname(fileURLToPath(import.meta.url));
   const repoRoot = path.resolve(here, "..", "..");
   const opts = parseArgs(process.argv.slice(2));
-  const context = BACKGROUND_CONTEXT;
-
   const models = createOAuthModels();
   const drafts = path.join(repoRoot, "tmp/drafts");
   const bridge = pairing();
@@ -170,14 +199,24 @@ async function main(): Promise<void> {
       (line) => trace.diagnostic(line),
     ),
   );
-  const before = JSON.parse(
-    formatRunOutput(
-      await run(
-        ["bridge-exec", "inspect"],
-        path.join(repoRoot, "vinted-draft"),
-      ),
-    ),
-  );
+  const cwd = path.join(repoRoot, "vinted-draft");
+  const execute = (initial: string) =>
+    runAgent(initial, opts, repoRoot, binding, trace, run, models);
+  if (opts.newTab) return withNewTab(run, cwd, execute);
+  return execute(formatRunOutput(await run(["bridge-exec", "inspect"], cwd)));
+}
+
+async function runAgent(
+  initialSnapshot: string,
+  opts: CliOptions,
+  repoRoot: string,
+  binding: DraftBinding,
+  trace: DraftTrace,
+  run: VintedCliRunner,
+  models: ReturnType<typeof createOAuthModels>,
+): Promise<void> {
+  const context = BACKGROUND_CONTEXT;
+  const before = JSON.parse(initialSnapshot);
   assertProtocol(before);
   if (opts.once) assertOneShotForm(before.snapshot);
   if (opts.resume) {

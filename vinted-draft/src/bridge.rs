@@ -324,6 +324,7 @@ pub struct BridgeServer {
     local_addr: SocketAddr,
     config: BridgeConfig,
     queue: Mutex<CommandQueue>,
+    opener: SessionToken,
     userscript: Mutex<CachedUserscript>,
 }
 
@@ -341,12 +342,16 @@ impl BridgeServer {
             local_addr,
             config,
             queue: Mutex::new(CommandQueue::default()),
+            opener: SessionToken::generate()?,
             userscript: Mutex::new(CachedUserscript::load()),
         })
     }
 
     pub fn install_token(&self) -> Result<PathBuf, Error> {
-        self.config.token.install()
+        // The extension only polls for launch tickets. It never needs the credential
+        // that grants access to form contents, photos and browser commands.
+        self.opener.install("tabs.token")?;
+        self.config.token.install("bridge.token")
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -385,12 +390,47 @@ impl BridgeServer {
             return;
         }
 
-        if !is_allowed_bridge_request(&req, &self.config.token) {
+        let opener = req.url() == "/tabs/next" && req.method() == &Method::Post;
+        let token = if opener {
+            &self.opener
+        } else {
+            &self.config.token
+        };
+        if !is_allowed_bridge_request(&req, token) {
             respond_json(req, 403, &json!({"error": "forbidden"}));
             return;
         }
 
         let url = raw_url;
+        if opener {
+            let ticket = self
+                .queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take_ticket();
+            if let Some(ticket) = ticket {
+                respond_json(req, 200, &json!({"ticket":ticket}));
+            } else {
+                let _ = req.respond(Response::empty(StatusCode(204)));
+            }
+            return;
+        }
+        if req.method() == &Method::Post && matches!(url.as_str(), "/tabs/open" | "/tabs/finish") {
+            let run = req
+                .headers()
+                .iter()
+                .find(|h| h.field.equiv("X-Vinted-Run"))
+                .map_or("", |h| h.value.as_str());
+            let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+            let ok = if url == "/tabs/open" {
+                queue.open_tab(run)
+            } else {
+                queue.finish_tab(run)
+            };
+            drop(queue);
+            respond_json(req, if ok { 200 } else { 409 }, &json!({"ok":ok}));
+            return;
+        }
         if url == "/commands"
             || (url.starts_with("/commands/")
                 && !matches!(url.as_str(), "/commands/next" | "/commands/result"))
@@ -420,7 +460,13 @@ impl BridgeServer {
                 .queue
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .accepts_tab(tab)
+                .accepts_tab(
+                    tab,
+                    req.headers()
+                        .iter()
+                        .find(|h| h.field.equiv("X-Vinted-Launch"))
+                        .map_or("", |h| h.value.as_str()),
+                )
             {
                 respond_json(req, 409, &json!({"error":"wrong_tab"}));
                 return;
@@ -650,6 +696,44 @@ impl BridgeClient {
         Ok(Self { host_port, token })
     }
 
+    pub fn open_tab(&self, timeout: Duration) -> Result<CommandOutcome, Error> {
+        if self.request("POST", "/tabs/open", Some("{}"), timeout)?.0 != 200 {
+            return Err(
+                "Tab-Anforderung abgelehnt: Bridge-Version und laufende Sitzung prüfen.".into(),
+            );
+        }
+        let outcome = self.exec(
+            &BrowserCommand::InspectDom {
+                note: "new-tab".into(),
+            },
+            timeout,
+        )?;
+        let dom = outcome
+            .snapshot
+            .as_ref()
+            .filter(|_| outcome.ok)
+            .ok_or("Neuer Tab nicht bereit")?;
+        crate::workflow::check_empty_form(dom)?;
+        if !["title--input", "description--input", "price-input--input"]
+            .iter()
+            .all(|id| dom.controls().any(|field| field.id == *id))
+        {
+            return Err("Neues Formular noch nicht vollständig geladen".into());
+        }
+        Ok(outcome)
+    }
+
+    pub fn finish_tab(&self) -> Result<(), Error> {
+        if self
+            .request("POST", "/tabs/finish", Some("{}"), Duration::ZERO)?
+            .0
+            != 200
+        {
+            return Err("Testtab konnte nicht freigegeben werden. Bridge prüfen.".into());
+        }
+        Ok(())
+    }
+
     pub fn exec(&self, cmd: &BrowserCommand, timeout: Duration) -> Result<CommandOutcome, Error> {
         const SERVER_TTL_GRACE: Duration = Duration::from_secs(2);
         validate_command(cmd)
@@ -820,7 +904,15 @@ fn is_allowed_bridge_request(req: &Request, token: &SessionToken) -> bool {
         .filter(|h| h.field.equiv("Origin"))
         .all(|h| {
             let v = h.value.as_str();
-            v.is_empty() || v == "null" || v == ALLOWED_ORIGIN
+            if req.url() == "/tabs/next" {
+                v.is_empty()
+                    || v == "null"
+                    || v.strip_prefix("moz-extension://").is_some_and(|id| {
+                        !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+                    })
+            } else {
+                v.is_empty() || v == "null" || v == ALLOWED_ORIGIN
+            }
         })
 }
 

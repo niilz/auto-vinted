@@ -111,6 +111,12 @@ pub(super) fn run(connection: args::Connection, action: ExecAction) -> Result<()
         return Ok(());
     }
     let outcome = match action {
+        ExecAction::OpenTab => client.open_tab(timeout)?,
+        ExecAction::FinishTab => {
+            client.finish_tab()?;
+            println!("{{\"parked\":true}}");
+            return Ok(());
+        }
         ExecAction::AutoCategory { .. }
         | ExecAction::AutoMaterials { .. }
         | ExecAction::AutoAttributes { .. }

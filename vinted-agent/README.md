@@ -19,7 +19,7 @@ Am Prompt `du>` kannst du direkt korrigieren. Wenn der Agent eine Kennung `draft
 
 ## Einmaliger Testlauf ohne Terminal-Eingabe
 
-Ein leeres, gekoppeltes Vinted-Formular bereitstellen, dann beispielsweise:
+Mit der [Firefox-Erweiterung für Testtabs](../firefox-tab-test/README.md) öffnet `--once --new-tab` ein neues Formular und lässt vorherige Entwürfe offen. Ohne `--new-tab` ein leeres, gekoppeltes Vinted-Formular bereitstellen, dann beispielsweise:
 
 ```bash
 ./scripts/run-agent.sh --once --photo tmp/cos-oberteil-mit-zollstock.jpg \

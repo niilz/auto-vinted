@@ -6,6 +6,7 @@ import {
   assertOneShotForm,
   oneShotResult,
   openOneShotDbPath,
+  withNewTab,
   parseArgs,
 } from "./cli.js";
 
@@ -16,6 +17,48 @@ test("each one-shot gets an isolated private SQLite path by default", (t) => {
   assert.notEqual(first, openOneShotDbPath(tmp));
   assert.equal(path.basename(first), "agent.sqlite");
   assert.equal(fs.statSync(path.dirname(first)).mode & 0o777, 0o700);
+});
+
+test("new tab releases its lease on success, failed preflight and agent failure without retrying", async () => {
+  for (const failure of ["none", "preflight", "agent"]) {
+    const calls: string[] = [];
+    const result = withNewTab(
+      async (args) => {
+        const action = args.at(-1)!;
+        calls.push(action);
+        return {
+          exitCode: action === "open-tab" && failure === "preflight" ? 1 : 0,
+          stdout: "{}",
+          stderr: "",
+        };
+      },
+      "cwd",
+      async () => {
+        calls.push("agent");
+        if (failure === "agent") throw new Error("failed");
+      },
+    );
+    if (failure === "none") await result;
+    else await assert.rejects(result);
+    assert.deepEqual(
+      calls,
+      failure === "preflight"
+        ? ["open-tab", "finish-tab"]
+        : ["open-tab", "agent", "finish-tab"],
+    );
+  }
+});
+
+test("opening a new tab is explicit and requires one-shot mode", () => {
+  assert.throws(
+    () => parseArgs(["--new-tab", "--photo", "shirt.jpg"]),
+    /--once/,
+  );
+  assert.equal(
+    parseArgs(["--once", "--new-tab", "--photo", "shirt.jpg"]).newTab,
+    true,
+  );
+  assert.ok(!parseArgs(["--once", "--photo", "shirt.jpg"]).newTab);
 });
 
 test("one-shot mode requires explicitly granted photos and starts a fresh draft", () => {

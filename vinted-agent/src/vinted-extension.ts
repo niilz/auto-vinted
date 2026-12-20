@@ -13,6 +13,11 @@ import { PhotoRegistry } from "./photos.js";
 import { Review } from "./review.js";
 import { summarizeUsage } from "./usage.js";
 import { formCommand } from "./form.js";
+import {
+  categoryChange,
+  recoveryCommand,
+  verifiedMaterial,
+} from "./recovery.js";
 import { expectedText } from "./validation.js";
 import {
   countUploadedPhotos,
@@ -94,6 +99,7 @@ export function defaultRunner(
   limits = { timeout: 300_000, maxBytes: 8 * 1024 * 1024 },
   runId: string = randomUUID(),
   expectedPairing?: string,
+  diagnostic?: (line: string) => void,
 ): VintedCliRunner {
   let pairedFile = expectedPairing;
   return (args, cwd) =>
@@ -139,13 +145,14 @@ export function defaultRunner(
       child.stderr.setEncoding("utf8").on("data", (text: string) => {
         if (!accept(text)) return;
         stderr += text;
-        if (onProgress) {
+        if (onProgress || diagnostic) {
           stderrBuf += text;
           const lines = stderrBuf.split("\n");
           stderrBuf = lines.pop() ?? "";
           for (const line of lines) {
+            diagnostic?.(line);
             const msg = formatStderrProgress(line);
-            if (msg) onProgress(msg);
+            if (msg) onProgress?.(msg);
           }
         }
       });
@@ -155,9 +162,10 @@ export function defaultRunner(
       });
       child.on("close", (code) => {
         clearTimeout(timer);
-        if (onProgress && stderrBuf) {
+        if (stderrBuf) {
+          diagnostic?.(stderrBuf);
           const msg = formatStderrProgress(stderrBuf);
-          if (msg) onProgress(msg);
+          if (msg) onProgress?.(msg);
         }
         const summary = summarizeUsage(stderr, process.env);
         if (summary) onProgress?.(summary);
@@ -393,6 +401,53 @@ export function createVintedExtension(
     },
   });
 
+  type Route = { id: string; label: string; is_leaf: boolean }[];
+  let candidates: Route[] = [];
+  let continueCategory:
+    | ((label: string, route?: Route) => Promise<Record<string, any>>)
+    | undefined;
+  const chooseCategory = defineTool({
+    name: "vinted_choose_category",
+    description:
+      "Select one unambiguous numbered category_candidates path from vinted_create. Verifies the live path and resumes Jev materials, attributes and measurement grids without another upload.",
+    parameters: obj({
+      candidate: num({
+        description: "1-based candidate number from category_candidates",
+      }),
+    }),
+    execute: async ({ candidate }, api) => {
+      requireCurrentDraft();
+      const route = candidates[candidate - 1];
+      const leaf = route?.at(-1);
+      if (
+        !Number.isInteger(candidate) ||
+        !route ||
+        !leaf?.is_leaf ||
+        !continueCategory ||
+        !binding?.dir
+      )
+        throw new Error("Kein offener Kategoriepfad");
+      const resume = continueCategory;
+      continueCategory = undefined;
+      // Rust checks the run and thumbnail witnesses immediately before navigating.
+      // Restore the choice only when no leaf click could have been attempted.
+      const result = await resume(leaf.label, route).catch((error) => {
+        if (
+          binding.dir &&
+          !fs.existsSync(path.join(binding.dir, "category.claim"))
+        )
+          continueCategory = resume;
+        throw error;
+      });
+      api.output(
+        JSON.stringify({
+          ...result,
+          field_sources: Object.fromEntries(review.sources),
+        }),
+      );
+      return {};
+    },
+  });
   const vintedField = defineTool({
     name: "vinted_form_field",
     description:
@@ -413,18 +468,55 @@ export function createVintedExtension(
       const fixed =
         options.price &&
         [target, field?.data_testid, field?.id].includes("price-input--input");
-      api.output(
-        formatRunOutput(
-          await run(
-            formCommand(
-              snapshot,
-              fixed ? "price-input--input" : target,
-              fixed ? options.price : value,
-            ),
-            vintedDraftDir,
-          ),
-        ),
+      if (binding?.dir) binding.check(snapshot);
+      const command = formCommand(
+        snapshot,
+        fixed ? "price-input--input" : target,
+        fixed ? options.price : value,
       );
+      // The snapshot used to resolve the target also proves binding immediately before the action.
+      const output = formatRunOutput(await runner(command, vintedDraftDir));
+      if (binding?.dir) {
+        const after: DomSnapshot | undefined = JSON.parse(output).snapshot;
+        if (after) {
+          binding.check(after);
+          if (
+            value !== undefined &&
+            [target, field?.data_testid, field?.id].includes(
+              "description--input",
+            )
+          )
+            binding.acceptDescription(after, value);
+          if (verifiedMaterial(snapshot, after, target))
+            binding.confirm(["Material"]);
+          const label = categoryChange(snapshot, after, target);
+          if (label && continueCategory) {
+            const resume = continueCategory;
+            continueCategory = undefined;
+            options.onProgress?.(
+              "Kategorie gewählt – Jev setzt den Workflow fort",
+            );
+            const report = await resume(label).catch(async (error) => {
+              // Unlike a candidate selection, this click was already observed. The
+              // downstream workflow may fail before persisting its category step.
+              const current = await inspect();
+              binding.check(current);
+              if (categoryChange(snapshot, current, target) === label)
+                binding.confirm(["Kategorie"]);
+              throw error;
+            });
+            api.output(
+              JSON.stringify({
+                ...report,
+                field_sources: Object.fromEntries(review.sources),
+              }),
+            );
+            return {};
+          }
+          if (label) binding.confirm(["Kategorie"]);
+        }
+      }
+      api.output(output);
       return {};
     },
   });
@@ -537,43 +629,32 @@ export function createVintedExtension(
           `Sitzung: ${path.basename(report.session_dir)} – mit --resume und denselben Fotos fortsetzbar`,
         );
       }
-      const measurement = report.pending_measurements;
-      if (measurement) {
-        const dir = fs.realpathSync(report.session_dir);
-        if (
-          path.dirname(dir) !== fs.realpathSync(drafts) ||
-          !path.basename(dir).startsWith("draft-")
-        )
-          throw new Error("Unbekannte Sitzung");
-        const analysis = path.resolve(
-          vintedDraftDir,
-          measurement.analysis_path,
-        );
-        if (analysis !== path.join(dir, "analysis.json"))
-          throw new Error("Fremde Analyse");
-        delete measurement.overview_photo;
-        delete measurement.analysis_path;
-        for (const grid of measurement.grid_images) {
-          const file = path.resolve(vintedDraftDir, grid.path);
-          if (
-            path.dirname(file) !== path.join(dir, "measurement") ||
-            !/^grid-(garment|ruler-(left|right|top|bottom))\.png$/.test(
-              path.basename(file),
-            )
-          )
-            throw new Error("Fremdes Messgitter");
-          grid.id = photos.grid(file);
-          delete grid.path;
-        }
-        const overview = files[0];
-        if (!overview) throw new Error("Übersichtsfoto fehlt");
-        state = {
-          kind: "awaiting_measurements",
-          measurement: { overview, analysis, dir },
+      if (
+        binding?.dir &&
+        report.steps?.Kategorie === "needs_review" &&
+        report.steps?.Material === "blocked"
+      ) {
+        const dir = binding.dir;
+        candidates = report.category_candidates ?? [];
+        report.category_candidates = candidates.map((route, i) => ({
+          candidate: i + 1,
+          path: route.map((o) => o.label),
+        }));
+        continueCategory = async (label, route) => {
+          const command = recoveryCommand(dir, label, files, args);
+          if (route) command.push("--category-route", JSON.stringify(route));
+          const result = JSON.parse(
+            formatRunOutput(await run(command, vintedDraftDir)),
+          );
+          if (result.session_dir !== dir || result.photos_uploaded !== 0)
+            throw new Error("Unerwartete Fortsetzung");
+          binding.check(await inspect());
+          registerMeasurement(result, files);
+          review.record(args, result);
+          return result;
         };
-      } else {
-        state = { kind: "editable" };
       }
+      registerMeasurement(report, files);
       review.record({ ...args, price }, report);
       api.output(
         JSON.stringify({
@@ -584,6 +665,43 @@ export function createVintedExtension(
       return {};
     },
   });
+
+  function registerMeasurement(report: Record<string, any>, files: string[]) {
+    const measurement = report.pending_measurements;
+    if (measurement) {
+      const dir = fs.realpathSync(report.session_dir);
+      if (
+        path.dirname(dir) !== fs.realpathSync(drafts) ||
+        !path.basename(dir).startsWith("draft-")
+      )
+        throw new Error("Unbekannte Sitzung");
+      const analysis = path.resolve(vintedDraftDir, measurement.analysis_path);
+      if (analysis !== path.join(dir, "analysis.json"))
+        throw new Error("Fremde Analyse");
+      delete measurement.overview_photo;
+      delete measurement.analysis_path;
+      for (const grid of measurement.grid_images) {
+        const file = path.resolve(vintedDraftDir, grid.path);
+        if (
+          path.dirname(file) !== path.join(dir, "measurement") ||
+          !/^grid-(garment|ruler-(left|right|top|bottom))\.png$/.test(
+            path.basename(file),
+          )
+        )
+          throw new Error("Fremdes Messgitter");
+        grid.id = photos.grid(file);
+        delete grid.path;
+      }
+      const overview = files[0];
+      if (!overview) throw new Error("Übersichtsfoto fehlt");
+      state = {
+        kind: "awaiting_measurements",
+        measurement: { overview, analysis, dir },
+      };
+    } else {
+      state = { kind: "editable" };
+    }
+  }
 
   const vintedMeasureAndFill = defineTool({
     name: "vinted_measure_and_fill",
@@ -773,6 +891,7 @@ export function createVintedExtension(
       readPhoto,
       vintedInspect,
       vintedField,
+      chooseCategory,
       vintedCreate,
       vintedMeasureAndFill,
       vintedUpdateAttributes,

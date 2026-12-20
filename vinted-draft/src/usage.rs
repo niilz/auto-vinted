@@ -9,6 +9,21 @@ pub(crate) struct RequestError {
     reason: String,
 }
 
+pub(crate) struct ImageTimer(&'static str, Instant);
+impl ImageTimer {
+    pub fn start(phase: &'static str) -> Self {
+        Self(phase, Instant::now())
+    }
+}
+impl Drop for ImageTimer {
+    fn drop(&mut self) {
+        eprintln!(
+            "{}",
+            serde_json::json!({"event":"image.process","phase":self.0,"elapsed_ms":self.1.elapsed().as_millis()})
+        );
+    }
+}
+
 pub(crate) trait SendOnce {
     fn send_once(self, purpose: &'static str) -> Result<SystemOneResponse, RequestError>;
 }

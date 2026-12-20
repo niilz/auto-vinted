@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import type { DomSnapshot } from "./snapshot.js";
-import type { Expected } from "./validation.js";
+import { digest, type Expected } from "./validation.js";
 import path from "node:path";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
@@ -72,9 +72,39 @@ export class DraftBinding {
       fs.readFileSync(path.join(this.dir, "steps.json"), "utf8"),
     );
   }
+  acceptDescription(dom: DomSnapshot, value: string) {
+    this.check(dom);
+    if (!this.dir || !this.data?.expected || !value.trim()) return;
+    const fields = dom.fields.filter(
+      (f) => (f.data_testid || f.id) === "description--input",
+    );
+    if (
+      fields.length !== 1 ||
+      fields[0]?.invalid ||
+      digest(fields[0]?.value ?? "") !== digest(value)
+    )
+      return;
+    const next = {
+      ...this.data,
+      expected: { ...this.data.expected, description: digest(value) },
+    };
+    const temp = path.join(this.dir, randomUUID());
+    fs.writeFileSync(temp, JSON.stringify(next), { mode: 0o600, flag: "wx" });
+    fs.renameSync(temp, path.join(this.dir, "resume.json"));
+    this.data = next;
+  }
   confirm(labels: string[]) {
     if (!this.dir || !this.lock || !labels.length) return;
     const steps = this.steps();
+    // A verified category or applied attribute disproves the dependency block.
+    // Never mark the entire group verified or discard individual field warnings.
+    if (
+      steps.Attribute === "blocked" &&
+      labels.some((label) =>
+        ["Kategorie", "Marke", "Größe", "Zustand", "Farbe"].includes(label),
+      )
+    )
+      delete steps.Attribute;
     for (const name of labels) steps[name] = "verified";
     const temp = path.join(this.dir, randomUUID());
     fs.writeFileSync(temp, JSON.stringify(steps), { mode: 0o600, flag: "wx" });

@@ -43,6 +43,19 @@ test("a previous acknowledgement cannot hide NaN, truncated paragraphs or a new 
     [],
   );
 });
+test("only positive live evidence supersedes a stale package status", () => {
+  const snapshot = {
+    fields,
+    buttons: [{ data_testid: "1-package-size--cell", selected: true }],
+  };
+  assert.deepEqual(
+    validateForm({ snapshot, open_fields: [] }, expected, {
+      Paketgröße: "needs_review",
+      Material: "blocked",
+    }),
+    ["Material"],
+  );
+});
 test("one bounded follow-up per improvement; no loops or retry on no progress", () => {
   const budget = new CorrectionBudget();
   assert.ok(budget.allow(["Maße", "Zustand"]));

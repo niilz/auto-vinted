@@ -149,6 +149,7 @@ pub fn crop_from_analysis(
     analysis: &Analysis,
     output: &Path,
 ) -> Result<[u32; 4], Box<dyn Error + Send + Sync>> {
+    let _timer = crate::usage::ImageTimer::start("crop");
     let ruler = analysis
         .ruler_box
         .ok_or("Kein Zollstock-Bereich (ruler_box) in der Analyse vorhanden")?;

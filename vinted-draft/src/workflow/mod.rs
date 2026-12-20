@@ -204,6 +204,8 @@ pub struct DraftWorkflowReport {
     pub photos_uploaded: usize,
     pub text_fields_filled: Vec<String>,
     pub category: Option<CategorySelectionReport>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub category_candidates: Vec<Vec<crate::category_tree::CategoryOption>>,
     pub materials: Option<MaterialApplyReport>,
     pub attributes: Option<AttributeApplyReport>,
     pub measurements: Option<MeasurementApplyReport>,
@@ -627,60 +629,92 @@ where
 {
     let mut warnings = Vec::new();
     let mut session = hooks.session;
-    if let Some(run) = session.as_deref_mut() {
-        run.advance(DraftState::Uploading)?;
-    }
-    if request.photos.is_empty()
-        && (request.title.is_some() || request.description.is_some() || request.price.is_some())
+    let continuing = session
+        .as_deref_mut()
+        .is_some_and(DraftSession::take_category_claim);
+    let (mut steps, photos_uploaded, text_fields_filled) = if let Some(run) =
+        session.as_deref().filter(|_| continuing)
     {
-        check_empty_form(&bridge.inspect("workflow-text-start")?)?;
-    }
-    let mut steps = Steps::new(session.as_deref());
-    steps.mark("Fotos", StepStatus::Running)?;
-    let photos_uploaded = match upload_photos_to_bridge(bridge, &request.photos) {
-        Ok(count) => count,
-        Err(err) => {
-            steps.mark("Fotos", StepStatus::Failed)?;
-            return Err(err);
-        }
-    };
-    steps.mark(
-        "Fotos",
-        if photos_uploaded > 0 {
-            StepStatus::Verified
-        } else {
-            StepStatus::Skipped
-        },
-    )?;
-    if let Some(run) = session.as_deref_mut() {
-        run.advance(DraftState::Filling)?;
-    }
-    if photos_uploaded > 0 {
-        eprintln!("workflow: 📷 {photos_uploaded} Foto(s) hochgeladen & verifiziert");
-    }
-
-    let mut text_fields_filled = Vec::new();
-    for (testid, label, val) in [
-        (TITLE_TESTID, "Titel", request.title.as_deref()),
-        (
-            DESCRIPTION_TESTID,
-            "Beschreibung",
-            request.description.as_deref(),
-        ),
-        (PRICE_TESTID, "Preis", request.price.as_deref()),
-    ] {
-        if let Some(text) = val
-            && steps
-                .attempt(bridge, label, |b| b.set_text(testid, text))?
-                .is_some()
+        if hooks.category_chooser.is_some()
+            || !request.photos.is_empty()
+            || request.title.is_some()
+            || request.description.is_some()
+            || request.price.is_some()
         {
-            text_fields_filled.push(label.to_owned());
+            return Err("Wiederholung des Uploads gesperrt".into());
         }
-    }
+        let mut steps = Steps::resume(run)?;
+        // Persist the cleared dependency markers and the category together,
+        // even when this garment has no further applicable fields.
+        for name in ["Attribute", "Maße", "Paketgröße", "Material"] {
+            if steps.states.get(name) == Some(&StepStatus::Blocked) {
+                steps.states.remove(name);
+            }
+        }
+        steps.mark("Kategorie", StepStatus::Verified)?;
+        (steps, 0, Vec::new())
+    } else {
+        if let Some(run) = session.as_deref_mut() {
+            run.advance(DraftState::Uploading)?;
+        }
+        if request.photos.is_empty()
+            && (request.title.is_some() || request.description.is_some() || request.price.is_some())
+        {
+            check_empty_form(&bridge.inspect("workflow-text-start")?)?;
+        }
+        let mut steps = Steps::new(session.as_deref());
+        steps.mark("Fotos", StepStatus::Running)?;
+        let photos_uploaded = match upload_photos_to_bridge(bridge, &request.photos) {
+            Ok(count) => count,
+            Err(err) => {
+                steps.mark("Fotos", StepStatus::Failed)?;
+                return Err(err);
+            }
+        };
+        steps.mark(
+            "Fotos",
+            if photos_uploaded > 0 {
+                StepStatus::Verified
+            } else {
+                StepStatus::Skipped
+            },
+        )?;
+        if let Some(run) = session.as_deref_mut() {
+            run.advance(DraftState::Filling)?;
+        }
+        if photos_uploaded > 0 {
+            eprintln!("workflow: 📷 {photos_uploaded} Foto(s) hochgeladen & verifiziert");
+        }
 
+        let mut text_fields_filled = Vec::new();
+        for (testid, label, val) in [
+            (TITLE_TESTID, "Titel", request.title.as_deref()),
+            (
+                DESCRIPTION_TESTID,
+                "Beschreibung",
+                request.description.as_deref(),
+            ),
+            (PRICE_TESTID, "Preis", request.price.as_deref()),
+        ] {
+            if let Some(text) = val
+                && steps
+                    .attempt(bridge, label, |b| b.set_text(testid, text))?
+                    .is_some()
+            {
+                text_fields_filled.push(label.to_owned());
+            }
+        }
+
+        (steps, photos_uploaded, text_fields_filled)
+    };
+    let mut category_candidates = vec![];
     let needs_category = hooks.category_chooser.is_some();
     let category = if let Some(chooser) = hooks.category_chooser {
         let cfg = CategoryTreeConfig {
+            cache_dir: session
+                .as_deref()
+                .and_then(|s| s.dir().parent())
+                .map(|p| p.join("category-cache")),
             root_category: if request.root_category.is_empty() {
                 "Herren".into()
             } else {
@@ -689,7 +723,11 @@ where
             ..CategoryTreeConfig::default()
         };
         let selected = steps.attempt(bridge, "Kategorie", |b| {
-            let cat = select_category_tree(b, chooser, &cfg)?;
+            let cat = select_category_tree(b, chooser, &cfg).inspect_err(|err| {
+                if let Some(unresolved) = err.downcast_ref::<crate::category_tree::Unresolved>() {
+                    category_candidates = unresolved.0.clone();
+                }
+            })?;
             if !cat.leaf_confirmed {
                 return Err("Kategorie nicht bestätigt".into());
             }
@@ -865,7 +903,10 @@ where
         None
     };
 
-    let package_size = if let Some(pkg) = &request.package_size {
+    let package_size = if !category_ready {
+        steps.mark("Paketgröße", StepStatus::Blocked)?;
+        None
+    } else if let Some(pkg) = &request.package_size {
         steps.attempt(bridge, "Paketgröße", |b| {
             select_package_size_on_bridge(b, pkg)
         })?
@@ -914,6 +955,7 @@ where
         photos_uploaded,
         text_fields_filled,
         category,
+        category_candidates,
         materials,
         attributes,
         measurements,

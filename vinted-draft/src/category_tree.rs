@@ -13,6 +13,9 @@ use typesafe::{Choice, Noul, Questions, json};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
+mod search;
+pub use search::{Unresolved, select_candidate};
+
 pub const DEFAULT_ROOT_CATEGORY: &str = "Herren";
 const DEFAULT_MAX_DEPTH: usize = 8;
 const CATEGORY_TRIGGER_TESTID: &str = "catalog-select-dropdown-input";
@@ -55,6 +58,9 @@ pub struct CategoryTreeConfig {
     /// Deterministic top-level category (default: `"Herren"`).
     pub root_category: String,
     pub max_depth: usize,
+    pub cache_dir: Option<std::path::PathBuf>,
+    /// Limit starting new browser probes, not evaluating already observed paths.
+    pub probe_budget: std::time::Duration,
 }
 
 impl Default for CategoryTreeConfig {
@@ -62,12 +68,25 @@ impl Default for CategoryTreeConfig {
         Self {
             root_category: DEFAULT_ROOT_CATEGORY.into(),
             max_depth: DEFAULT_MAX_DEPTH,
+            cache_dir: None,
+            probe_budget: std::time::Duration::from_secs(5),
         }
     }
 }
 
+pub struct Assessment {
+    pub pick: Option<ChoicePick>,
+    pub ranked: Vec<String>,
+}
+
 /// Decision oracle selecting one label from the currently visible Vinted options.
 pub trait CategoryChooser {
+    fn assess(&mut self, path: &[String], options: &[CategoryOption]) -> Result<Assessment, Error> {
+        Ok(Assessment {
+            pick: self.choose(path, options)?,
+            ranked: vec![],
+        })
+    }
     fn choose(
         &mut self,
         path_so_far: &[String],
@@ -85,8 +104,18 @@ impl CategoryChooser for JevCategoryChooser<'_> {
         path_so_far: &[String],
         options: &[CategoryOption],
     ) -> Result<Option<ChoicePick>, Error> {
+        Ok(self.assess(path_so_far, options)?.pick)
+    }
+    fn assess(
+        &mut self,
+        path_so_far: &[String],
+        options: &[CategoryOption],
+    ) -> Result<Assessment, Error> {
         if options.is_empty() {
-            return Ok(None);
+            return Ok(Assessment {
+                pick: None,
+                ranked: vec![],
+            });
         }
         let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
         let context = if path_so_far.is_empty() {
@@ -128,17 +157,22 @@ impl CategoryChooser for JevCategoryChooser<'_> {
             .unwrap_or(0.0);
 
         // Never force a selection when either the null-case Noul or the winning Choice is uncertain.
-        if fits < CONFIRMED_THRESHOLD || choice_prob < CONFIRMED_THRESHOLD {
-            return Ok(None);
-        }
-        if !labels.contains(&choice.choice.as_str()) {
-            return Ok(None);
-        }
-        Ok(Some(ChoicePick {
+        let mut ranked: Vec<_> = options.iter().map(|o| o.label.clone()).collect();
+        let probability = |key: &String| choice.probabilities.get(key).copied().unwrap_or_default();
+        ranked.sort_by(|a, b| probability(b).total_cmp(&probability(a)));
+        let pick = (fits >= CONFIRMED_THRESHOLD
+            && choice_prob >= CONFIRMED_THRESHOLD
+            && labels.contains(&choice.choice.as_str()))
+        .then(|| ChoicePick {
             label: choice.choice.clone(),
             fits_probability: fits,
             choice_probability: choice_prob,
-        }))
+        });
+        eprintln!(
+            "{}",
+            json!({"event":"category.decision","fits":fits,"confidence":choice_prob,"confirmed":pick.is_some()})
+        );
+        Ok(Assessment { pick, ranked })
     }
 }
 
@@ -229,6 +263,7 @@ pub fn select_category_tree(
     let mut path = Vec::new();
     let mut steps: Vec<CategoryStepRecord> = Vec::new();
 
+    let mut previous = None;
     for level in 0..config.max_depth {
         let options = extract_category_options(&current)?;
 
@@ -247,11 +282,22 @@ pub fn select_category_tree(
         } else {
             let opt_preview: Vec<&str> = options.iter().take(6).map(|o| o.label.as_str()).collect();
             let suffix = if options.len() > 6 { ", …" } else { "" };
-            let Some(pick) = chooser.choose(&path, &options)? else {
+            let Assessment { pick, ranked } = chooser.assess(&path, &options)?;
+            let Some(pick) = pick else {
                 eprintln!(
                     "workflow: 🗂 Kategorie Ebene {level}: unsicher (Optionen: {}{suffix})",
                     opt_preview.join(", ")
                 );
+                if !ranked.is_empty() {
+                    return search::recover(
+                        bridge,
+                        chooser,
+                        config,
+                        steps,
+                        search::Menu { options, ranked },
+                        previous,
+                    );
+                }
                 return Err(format!(
                     "Jev-Kategorieauswahl auf Ebene {} (unter \"{}\") ist unsicher; Abbruch ohne Klick.",
                     level,
@@ -274,6 +320,10 @@ pub fn select_category_tree(
                 pick.choice_probability * 100.0,
                 opt_preview.join(", ")
             );
+            previous = Some(search::Menu {
+                options: options.clone(),
+                ranked,
+            });
             (
                 matched.clone(),
                 "jev".to_owned(),

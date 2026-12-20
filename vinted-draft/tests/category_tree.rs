@@ -37,6 +37,223 @@ fn snap(buttons: Value, fields: Value, open_options: Value, overlays: Value) -> 
     .unwrap()
 }
 
+#[test]
+fn uncertain_category_compares_live_paths_before_clicking_any_leaf() {
+    struct Ranked(bool);
+    impl CategoryChooser for Ranked {
+        fn choose(
+            &mut self,
+            _: &[String],
+            options: &[CategoryOption],
+        ) -> Result<Option<ChoicePick>, Error> {
+            assert_eq!(
+                options.iter().map(|o| o.label.as_str()).collect::<Vec<_>>(),
+                ["Hemden > Business", "Shirts > Langarm"]
+            );
+            if !self.0 {
+                return Ok(None);
+            }
+            Ok(Some(ChoicePick {
+                label: "Shirts > Langarm".into(),
+                fits_probability: 0.93,
+                choice_probability: 0.9,
+            }))
+        }
+        fn assess(&mut self, _: &[String], _: &[CategoryOption]) -> Result<Assessment, Error> {
+            Ok(Assessment {
+                pick: None,
+                ranked: vec!["Hemden".into(), "Shirts".into()],
+            })
+        }
+    }
+    use vinted_draft::category_tree::Assessment;
+    let menu =
+        |buttons: Value, fields: Value, opts: Value| snap(buttons, fields, opts, json!([{}]));
+    let root = menu(
+        json!([{"id":"catalog-1","label":"Herren"}]),
+        json!([]),
+        json!([{"text":"Herren"}]),
+    );
+    let branches = menu(
+        json!([{"id":"catalog-2","label":"Hemden"},{"id":"catalog-3","label":"Shirts"}]),
+        json!([]),
+        json!([{"text":"Hemden"},{"text":"Shirts"}]),
+    );
+    let leaf = |id: &str, label: &str| {
+        menu(
+            json!([]),
+            json!([{"role":"radio","id":id,"label":label}]),
+            json!([{"text":label}]),
+        )
+    };
+    let closed = snap(json!([]), json!([]), json!([]), json!([]));
+    let done = snap(
+        json!([{"data_testid":"catalog-select-dropdown-input","label":"Langarm"}]),
+        json!([]),
+        json!([]),
+        json!([]),
+    );
+    let dir = common::test_tempdir("category-cache-");
+    let cache = dir.path().join("category-cache");
+    let mut cfg = CategoryTreeConfig {
+        cache_dir: Some(cache.clone()),
+        ..Default::default()
+    };
+    for cached in [false, true] {
+        // With no time for another live probe, cached paths can still be compared and selected.
+        if cached {
+            cfg.probe_budget = Duration::ZERO;
+        }
+        let mut states = vec![root.clone(), branches.clone()];
+        if !cached {
+            states.extend([
+                leaf("catalog-4", "Business"),
+                closed.clone(),
+                root.clone(),
+                branches.clone(),
+            ]);
+        }
+        states.extend([leaf("catalog-5", "Langarm"), done.clone()]);
+        let mut bridge = QueueBridge::new(states);
+        let result = select_category_tree(&mut bridge, &mut Ranked(true), &cfg).unwrap();
+        assert_eq!(result.path, ["Herren", "Shirts", "Langarm"]);
+        assert!(!bridge.clicks.contains(&"catalog-4".into()));
+        assert_eq!(bridge.keys.len(), usize::from(!cached));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            cache.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+    use vinted_draft::category_tree::{Unresolved, select_candidate};
+    let mut bridge = QueueBridge::new(vec![root.clone(), branches.clone()]);
+    let err = select_category_tree(&mut bridge, &mut Ranked(false), &cfg).unwrap_err();
+    let candidates = &err.downcast_ref::<Unresolved>().unwrap().0;
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(bridge.clicks, ["catalog-1"]);
+    let mut stale = QueueBridge::new(vec![
+        root.clone(),
+        branches.clone(),
+        leaf("catalog-5", "Anderes"),
+    ]);
+    assert!(
+        select_candidate(&mut stale, &candidates[1], || -> Result<(), Error> {
+            panic!("stale route must not claim session")
+        })
+        .is_err()
+    );
+    assert!(!stale.clicks.contains(&"catalog-5".into()));
+    let mut focus = QueueBridge::new(vec![
+        root.clone(),
+        closed,
+        root.clone(),
+        branches.clone(),
+        leaf("catalog-5", "Langarm"),
+        done.clone(),
+    ]);
+    select_candidate(&mut focus, &candidates[1], || Ok(())).unwrap();
+    assert_eq!(focus.clicks.iter().filter(|s| *s == "catalog-5").count(), 1);
+    let mut live = QueueBridge::new(vec![root, branches, leaf("catalog-5", "Langarm"), done]);
+    select_candidate(&mut live, &candidates[1], || Ok(())).unwrap();
+    assert_eq!(
+        live.clicks,
+        [
+            "catalog-select-dropdown-input",
+            "catalog-1",
+            "catalog-3",
+            "catalog-5"
+        ]
+    );
+}
+
+#[test]
+fn dead_end_backtracks_one_level_without_trying_a_leaf() {
+    use vinted_draft::category_tree::Assessment;
+    struct DeadEnd;
+    fn pick(label: &str) -> ChoicePick {
+        ChoicePick {
+            label: label.into(),
+            fits_probability: 0.91,
+            choice_probability: 0.91,
+        }
+    }
+    impl CategoryChooser for DeadEnd {
+        fn assess(&mut self, path: &[String], _: &[CategoryOption]) -> Result<Assessment, Error> {
+            Ok(if path.len() == 1 {
+                Assessment {
+                    pick: Some(pick("Jacken")),
+                    ranked: vec!["Jacken".into(), "Mäntel".into()],
+                }
+            } else {
+                Assessment {
+                    pick: None,
+                    ranked: vec!["Jeansjacken".into()],
+                }
+            })
+        }
+        fn choose(
+            &mut self,
+            path: &[String],
+            options: &[CategoryOption],
+        ) -> Result<Option<ChoicePick>, Error> {
+            assert_eq!(path, ["Damen"]);
+            assert_eq!(options[0].label, "Mäntel > Trenchcoats");
+            Ok(Some(pick(&options[0].label)))
+        }
+    }
+    let root = snap(
+        json!([{"id":"catalog-1","label":"Damen"}]),
+        json!([]),
+        json!([{"text":"Damen"}]),
+        json!([{}]),
+    );
+    let menu = snap(
+        json!([{"id":"catalog-2","label":"Jacken"},{"id":"catalog-3","label":"Mäntel"}]),
+        json!([]),
+        json!([{"text":"Jacken"},{"text":"Mäntel"}]),
+        json!([{}]),
+    );
+    let leaf = |id: &str, label: &str| {
+        snap(
+            json!([]),
+            json!([{"role":"radio","id":id,"label":label}]),
+            json!([{"text":label}]),
+            json!([{}]),
+        )
+    };
+    let closed = snap(json!([]), json!([]), json!([]), json!([]));
+    let done = snap(
+        json!([{"data_testid":"catalog-select-dropdown-input","label":"Trenchcoats"}]),
+        json!([]),
+        json!([]),
+        json!([]),
+    );
+    let mut bridge = QueueBridge::new(vec![
+        root.clone(),
+        menu.clone(),
+        leaf("catalog-4", "Jeansjacken"),
+        closed,
+        root,
+        menu,
+        leaf("catalog-5", "Trenchcoats"),
+        done,
+    ]);
+    let report = select_category_tree(
+        &mut bridge,
+        &mut DeadEnd,
+        &CategoryTreeConfig {
+            root_category: "Damen".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(report.path, ["Damen", "Mäntel", "Trenchcoats"]);
+    assert!(!bridge.clicks.contains(&"catalog-4".into()));
+}
+
 struct FakeChooser {
     picks: VecDeque<Option<ChoicePick>>,
     calls: Vec<(Vec<String>, Vec<String>)>,

@@ -138,6 +138,14 @@ impl DomSnapshot {
 
 #[test]
 fn diagnostic_fields_never_log_free_form_targets() {
+    assert_eq!(
+        BrowserCommand::Click {
+            target: "catalog-suggestion-77".into(),
+            exact: true
+        }
+        .diagnostic_field(),
+        Some("category")
+    );
     for (target, expected) in [
         ("price-input--input", Some("price")),
         ("private-text", None),
@@ -182,13 +190,25 @@ pub enum BrowserCommand {
 impl BrowserCommand {
     // Dynamic targets may contain private text. Only report stable field names.
     fn diagnostic_field(&self) -> Option<&'static str> {
-        let Self::SetText { target, .. } = self else {
+        let (Self::SetText { target, .. } | Self::Click { target, .. }) = self else {
             return None;
         };
         match target.as_str() {
             "price-input--input" => Some("price"),
             "title--input" => Some("title"),
             "description--input" => Some("description"),
+            id if id.starts_with("catalog-") => Some("category"),
+            id if id.starts_with("material-") || id.starts_with("category-material-") => {
+                Some("material")
+            }
+            id if id.ends_with("-package-size--cell") => Some("package"),
+            id if id.starts_with("measurement") => Some("measurements"),
+            id if ["brand-", "category-", "size-", "color-", "condition-"]
+                .iter()
+                .any(|prefix| id.starts_with(prefix)) =>
+            {
+                Some("attributes")
+            }
             _ => None,
         }
     }

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { expectedText } from "./validation.js";
 import { DraftBinding, photoRefs, assertProtocol } from "./resume.js";
 test("refuse legacy script before any uploads", () => {
   assert.throws(
@@ -26,7 +27,16 @@ test("resume binds to the same bridge, caller-granted overview and live thumbnai
   const photo = path.join(root, "overview");
   fs.writeFileSync(photo, "test");
   const binding = new DraftBinding(root);
-  binding.begin(dir, [photo], dom, 1, "paired", "18");
+  const listing = { title: "Hose", price: "18", description: "Blau" };
+  binding.begin(dir, [photo], dom, 1, "paired", "18", expectedText(listing));
+  const changed = { ...listing, description: "Blau, Länge 90 cm" };
+  const after = {
+    ...dom,
+    fields: [{ data_testid: "description--input", value: changed.description }],
+  };
+  binding.acceptDescription(after, "wrong");
+  assert.deepEqual(binding.expected, expectedText(listing));
+  binding.acceptDescription(after, changed.description);
   assert.throws(() => binding.check({ ...dom, buttons: [] }));
   assert.throws(() =>
     binding.check({ ...dom, url: "https://www.vinted.de/items/1" }),
@@ -58,7 +68,30 @@ test("resume binds to the same bridge, caller-granted overview and live thumbnai
   const restored = DraftBinding.restore(root, "draft-test", [photo], "paired");
   assert.equal(restored.runId, binding.runId);
   assert.equal(restored.price, "18");
+  assert.deepEqual(restored.expected, expectedText(changed));
   restored.check(dom);
+  const blocked = {
+    Kategorie: "needs_review",
+    Attribute: "blocked",
+    Material: "blocked",
+    Farbe: "needs_review",
+  };
+  const steps = path.join(dir, "steps.json");
+  fs.writeFileSync(steps, JSON.stringify(blocked));
+  restored.confirm(["Kategorie"]);
+  assert.deepEqual(restored.steps(), {
+    Kategorie: "verified",
+    Material: "blocked",
+    Farbe: "needs_review",
+  });
+  fs.writeFileSync(steps, JSON.stringify(blocked));
+  restored.confirm(["Größe"]);
+  assert.deepEqual(restored.steps(), {
+    Kategorie: "needs_review",
+    Größe: "verified",
+    Material: "blocked",
+    Farbe: "needs_review",
+  });
   restored.release();
   fs.appendFileSync(photo, "edit");
   assert.throws(() =>

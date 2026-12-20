@@ -38,6 +38,7 @@ fn ignores_vinted_price_suggestion_radios() {
             {"handle": "vd-10", "input_type": "radio", "label": "4,00 €, Schnäppchen: Der Preis liegt unter dem Durchschnitt.", "checked": false},
             {"handle": "vd-11", "input_type": "radio", "label": "7,00 €, Optimal: Der Preis liegt im Rahmen ähnlicher Artikel.", "checked": false},
             {"handle": "vd-12", "input_type": "radio", "label": "10,00 €, Premium: Der Preis liegt über dem Durchschnitt.", "checked": false},
+            {"handle":"vd-13", "role":"option", "label":"7,00 €, Optimal: Der Preis liegt im Rahmen ähnlicher Artikel."},
             {"id": "size-select", "tag": "select", "label": "Größe", "required": true}
         ]
     }))

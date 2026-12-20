@@ -108,6 +108,7 @@ pub fn measure_overview(
     input: &MeasureInput,
     overlay_out: Option<&Path>,
 ) -> Result<MeasurementReport, Error> {
+    let _timer = crate::usage::ImageTimer::start("measure");
     let image = load_oriented(photo)?;
     let image_size = [image.width(), image.height()];
     if image_size != analysis.image_size {

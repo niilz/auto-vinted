@@ -204,6 +204,7 @@ pub fn render_measurement_grids(
     ruler_box: Option<[u32; 4]>,
     out_dir: &Path,
 ) -> Result<Vec<GridImageArtifact>, Error> {
+    let _timer = crate::usage::ImageTimer::start("grids");
     let oriented = load_oriented(photo)?;
     let img_w = oriented.width();
     let img_h = oriented.height();

@@ -13,12 +13,28 @@ function context() {
   vm.runInNewContext(
     script.replace(
       "  function mountPanel()",
-      `Object.assign(globalThis,{executeCommand,handleFor,resolveHandle,selectOption,verifyText,writePrice,snapshotValue,waitForState,controlMatches});\n  function mountPanel()`,
+      `Object.assign(globalThis,{executeCommand,handleFor,resolveHandle,selectOption,verifyText,writePrice,snapshotValue,packageSelected,waitForState,controlMatches});\n  function mountPanel()`,
     ),
     api,
   );
   return api;
 }
+test("package cells use associated radio evidence, not unrelated checked controls", () => {
+  const { packageSelected } = context();
+  const cell = {
+    getAttribute: () => null,
+    closest: () => ({ control: { type: "radio", checked: true } }),
+  };
+  assert.equal(packageSelected(cell), true);
+  assert.equal(packageSelected({ ...cell, closest: () => null }), false);
+  assert.equal(
+    packageSelected({
+      ...cell,
+      closest: () => ({ control: { type: "checkbox", checked: true } }),
+    }),
+    false,
+  );
+});
 test("handles refer only to the same connected control, even after re-render", () => {
   const { handleFor, resolveHandle } = context();
   const first = { isConnected: true },

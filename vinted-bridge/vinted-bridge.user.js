@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Vinted Draft Local Bridge
 // @namespace    https://local.auto-vinted
-// @version      1.2.0
+// @version      1.2.1
 // @description  Autonomously executes local vinted-draft DOM commands (photos, text, category & dropdown clicks) on /items/new. Never publishes.
 // @match        https://www.vinted.de/items/new*
 // @grant        GM_xmlhttpRequest
@@ -17,7 +17,7 @@
 (function () {
   "use strict";
 
-  const BRIDGE_VERSION = "1.2.0";
+  const BRIDGE_VERSION = "1.2.1";
   const DEFAULT_BRIDGE_URL = "http://127.0.0.1:4720";
   // Only Violentmonkey stores this secret. Never put it in page storage or the DOM.
   const TOKEN_KEY = "bridgeToken";
@@ -250,6 +250,25 @@
       throw new Error("Keine eindeutige aktive Option");
     return matches[0].value;
   }
+  /** @param {Element} el */
+  function packageSelected(el) {
+    // Vinted may render the radio outside the cell, associated via a label.
+    const control = /** @type {HTMLInputElement | undefined} */ (
+      el.closest?.("label")?.control
+    );
+    return (
+      (el.getAttribute("type") === "radio" &&
+        /** @type {HTMLInputElement} */ (el).checked === true) ||
+      (control?.type === "radio" && control.checked) ||
+      ["aria-checked", "aria-selected", "aria-pressed"].some(
+        (attr) => el.getAttribute(attr) === "true",
+      ) ||
+      el.getAttribute("data-state") === "checked" ||
+      !!el.querySelector?.(
+        'input[type="radio"]:checked,[aria-checked="true"],[role="radio"][data-state="checked"]',
+      )
+    );
+  }
   function snapshotValue(id, raw) {
     // Listing text is compared with the submitted value, not a 120-character preview.
     return id === "description--input" || id === "title--input"
@@ -290,6 +309,11 @@
         name: el.getAttribute("name"),
         data_testid: el.getAttribute("data-testid"),
         label: resolveLabel(el),
+        selected: el
+          .getAttribute("data-testid")
+          ?.endsWith("-package-size--cell")
+          ? packageSelected(el)
+          : undefined,
         placeholder: cleanText(el.getAttribute("placeholder")),
         value:
           snapshotValue(el.getAttribute("data-testid") || el.id, rawVal) ||
@@ -444,9 +468,7 @@
         photo_ref: photoRefs.get(el),
         label,
         selected: testId?.endsWith("-package-size--cell")
-          ? ["aria-checked", "aria-selected", "aria-pressed"].some(
-              (attr) => el.getAttribute(attr) === "true",
-            ) || !!el.querySelector?.('input:checked,[aria-checked="true"]')
+          ? packageSelected(el)
           : undefined,
         context_testids: contextIds,
         id: el.getAttribute("id"),

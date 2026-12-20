@@ -12,14 +12,13 @@ pub struct OpenField {
     pub options: Vec<String>,
 }
 
-fn is_price_suggestion(kind: &str, target: &str, label: &str) -> bool {
-    kind == "radio"
-        && (target.contains("price-suggestion")
-            || target.contains("price_suggestion")
-            || (label.contains('€')
-                && ["Schnäppchen", "Optimal", "Premium"]
-                    .iter()
-                    .any(|tag| label.contains(tag))))
+fn is_price_suggestion(target: &str, label: &str) -> bool {
+    target.contains("price-suggestion")
+        || target.contains("price_suggestion")
+        || (label.contains('€')
+            && ["Schnäppchen", "Optimal", "Premium"]
+                .iter()
+                .any(|tag| label.contains(&format!("€, {tag}:"))))
 }
 
 /// Recompute from each observation: choosing an option can replace other fields and handles.
@@ -48,7 +47,7 @@ pub fn discover_fields(dom: &DomSnapshot) -> Vec<OpenField> {
                         .all(|b| b.is_ascii_alphanumeric() || b"-_:".contains(&b))
             });
         let Some(target) = target else { continue };
-        if is_price_suggestion(kind, target, text("label")) {
+        if field["invalid"] != true && is_price_suggestion(target, text("label")) {
             continue;
         }
         let invalid = field["invalid"] == true;

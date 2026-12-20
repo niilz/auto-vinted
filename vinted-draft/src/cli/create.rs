@@ -112,8 +112,56 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
     }
     let bridge_client = BridgeClient::new(parsed.url, SessionToken::load()?)?;
     let mut live_bridge = LiveWorkflowBridge::new(&bridge_client, parsed.timeout);
-    check_empty_form(&live_bridge.inspect("preflight")?)?;
-    let mut session = DraftSession::create(&drafts_dir)?;
+    let dom = live_bridge.inspect("preflight")?;
+    let continuing = args.after_category.is_some();
+    let mut session = if let Some(dir) = args.after_category {
+        dom.ensure_no_vinted_error()?;
+        let metadata: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("resume.json"))?)?;
+        let refs = dom
+            .buttons
+            .iter()
+            .filter(|b| {
+                b["data_testid"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("media-select-grid-delete-button-"))
+            })
+            .map(|b| b["photo_ref"].as_str().unwrap_or_default())
+            .collect::<Vec<_>>();
+        let label = args.selected_category.as_deref().unwrap_or_default();
+        if !dom.is_draft_page()
+            || !dom.overlays.is_empty()
+            || label.trim().is_empty()
+            || (args.category_route.is_none()
+                && !dom.buttons.iter().any(|b| {
+                    b["data_testid"] == "catalog-select-dropdown-input"
+                        && (b["label"] == label || b["value"] == label)
+                }))
+            || refs.len() != parsed.request.photos.len()
+            || refs.contains(&"")
+            || metadata["refs"] != refs.join(":")
+            || metadata["runId"] != std::env::var("VINTED_RUN_ID")?
+        {
+            return Err("Andere Sitzung, Fotos oder Kategorie".into());
+        }
+        parsed.analysis_path = Some(dir.join("analysis.json"));
+        if let Some(json) = args.category_route {
+            use vinted_draft::category_tree::{CategoryOption, select_candidate};
+            let route: Vec<CategoryOption> = serde_json::from_str(&json)?;
+            if !route.last().is_some_and(|o| o.label == label) {
+                return Err("Unpassende Kategorie".into());
+            }
+            DraftSession::check_category_resume(&dir)?;
+            select_candidate(&mut live_bridge, &route, || {
+                Ok(DraftSession::after_category(&dir)?)
+            })?
+        } else {
+            DraftSession::after_category(&dir)?
+        }
+    } else {
+        check_empty_form(&dom)?;
+        DraftSession::create(&drafts_dir)?
+    };
     let raw_overview = parsed
         .overview_photo
         .clone()
@@ -121,14 +169,23 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
 
     let report = if let Some(overview_path) = raw_overview {
         let jev_client = build_jev_client()?;
-        let (classification_photo, analysis) = prepare_overview_and_crop(
-            &jev_client,
-            &overview_path,
-            session.dir(),
-            parsed.overview_photo.is_some(),
-            parsed.analysis_path.as_deref(),
-            &mut parsed.request,
-        )?;
+        let (classification_photo, analysis) = if continuing {
+            let analysis: Analysis =
+                serde_json::from_slice(&fs::read(session.dir().join("analysis.json"))?)?;
+            if analysis.ruler_box.is_some() {
+                parsed.request.photos[0] = session.dir().join("overview.jpg");
+            }
+            (parsed.request.photos[0].clone(), analysis)
+        } else {
+            prepare_overview_and_crop(
+                &jev_client,
+                &overview_path,
+                session.dir(),
+                parsed.overview_photo.is_some(),
+                parsed.analysis_path.as_deref(),
+                &mut parsed.request,
+            )?
+        };
         let mut cat_chooser = JevCategoryChooser::new(&jev_client, &classification_photo)?;
         let mut color_chooser = cat_chooser.clone();
         let mut cond_chooser = cat_chooser.clone();
@@ -158,12 +215,20 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
         };
         let photos_for_mat = parsed.request.photos.clone();
         let mat_cfg = MaterialOptionsConfig::default();
-        session.advance(DraftState::Prepared)?;
+        if continuing {
+            parsed.request.photos.clear();
+        } else {
+            session.advance(DraftState::Prepared)?;
+        }
         run_draft_workflow(
             &mut live_bridge,
             WorkflowHooks {
                 session: Some(&mut session),
-                category_chooser: Some(&mut cat_chooser),
+                category_chooser: if continuing {
+                    None
+                } else {
+                    Some(&mut cat_chooser)
+                },
                 color_chooser: Some(&mut color_chooser),
                 condition_chooser: Some(&mut cond_chooser),
                 label_resolver: Some(&mut label_resolver),

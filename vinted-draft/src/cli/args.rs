@@ -107,6 +107,13 @@ pub(super) struct Create {
     /// Zielverzeichnis für Entwurfssitzungen (Standard: <repo>/tmp/drafts)
     #[arg(long)]
     pub drafts_dir: Option<PathBuf>,
+    /// Nur den blockierten Teil einer gebundenen Sitzung nach Kategorieauswahl ausführen.
+    #[arg(long, requires="selected_category",requires="photos",conflicts_with_all=["title","description","price","overview","analysis","measure","measurements_report"])]
+    pub after_category: Option<PathBuf>,
+    #[arg(long, requires = "after_category")]
+    pub selected_category: Option<String>,
+    #[arg(long, requires = "after_category")]
+    pub category_route: Option<String>,
 }
 #[derive(Subcommand)]
 pub(super) enum Action {

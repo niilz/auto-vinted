@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { DomControl } from "./snapshot.js";
 
 // Keep comparison evidence in the checkpoint, not a second copy of the listing text.
-function digest(text: string) {
+export function digest(text: string) {
   return createHash("sha256")
     .update(text.replace(/\r\n?/g, "\n").trim())
     .digest("hex");
@@ -67,20 +67,24 @@ export function validateForm(
     problems.add(label);
   }
   const baseLabels = new Set(base.values());
-  for (const [name, state] of Object.entries(steps)) {
-    if (!baseLabels.has(name) && !["verified", "skipped"].includes(state))
-      problems.add(name);
-  }
   const packages = [...buttons, ...fields].filter((f) =>
     f.data_testid?.endsWith("-package-size--cell"),
   );
-  if (
-    packages.length &&
-    !packages.some(
-      (p) => p.checked === true || p.checked === "true" || p.selected,
-    )
-  )
-    problems.add("Paketgröße");
+  const selected = new Set(
+    packages
+      .filter(
+        (p) =>
+          !p.invalid &&
+          (p.checked === true || p.checked === "true" || p.selected === true),
+      )
+      .map((p) => p.data_testid),
+  );
+  for (const [name, state] of Object.entries(steps)) {
+    if (name === "Paketgröße" && selected.size === 1) continue;
+    if (!baseLabels.has(name) && !["verified", "skipped"].includes(state))
+      problems.add(name);
+  }
+  if (packages.length && selected.size !== 1) problems.add("Paketgröße");
   return [...problems];
 }
 

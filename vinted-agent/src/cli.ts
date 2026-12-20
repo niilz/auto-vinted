@@ -13,6 +13,7 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createOAuthModels } from "./auth.js";
 import { Review } from "./review.js";
+import { DraftTrace } from "./performance.js";
 import { CorrectionBudget, validateForm } from "./validation.js";
 import {
   createVintedExtension,
@@ -104,12 +105,16 @@ async function main(): Promise<void> {
     ? DraftBinding.restore(drafts, opts.resume, opts.photos, bridge)
     : new DraftBinding(drafts);
   process.once("exit", () => binding.release());
-  const run = defaultRunner(
-    path.join(repoRoot, "vinted-draft/target/debug/vinted-draft"),
-    logStep,
-    undefined,
-    binding.runId,
-    bridge,
+  const trace = new DraftTrace(() => binding.dir);
+  const run = trace.wrap(
+    defaultRunner(
+      path.join(repoRoot, "vinted-draft/target/debug/vinted-draft"),
+      logStep,
+      undefined,
+      binding.runId,
+      bridge,
+      (line) => trace.diagnostic(line),
+    ),
   );
   const before = JSON.parse(
     formatRunOutput(
@@ -159,6 +164,7 @@ async function main(): Promise<void> {
   // Human-readable workflow progress wired to pi-durable's `pi.live` document.
   const toolLabels: Record<string, string> = {
     vinted_read_photo: "👀 Agent schaut Fotos / Koordinatengitter an...",
+    vinted_choose_category: "Kategoriepfad prüfen und Jev fortsetzen…",
     vinted_form_field: "Kategorieabhängiges Feld prüfen…",
     vinted_inspect: "🔍 Prüfe Vinted-Formular...",
     vinted_create:
@@ -184,6 +190,7 @@ async function main(): Promise<void> {
       const genKey = `${live.run?.turns ?? 0}:${live.generation.attempt ?? 0}`;
       if (genKey !== lastGenKey) {
         lastGenKey = genKey;
+        trace.generation();
         logStep(`🤖 Agent plant nächsten Schritt (${opts.modelId})...`);
       }
     }
@@ -191,6 +198,7 @@ async function main(): Promise<void> {
       const prev = seenToolStates.get(tool.callId);
       if (prev === tool.status) continue;
       seenToolStates.set(tool.callId, tool.status);
+      trace.tool(tool.callId, tool.name, tool.status);
       if (tool.status === "running") {
         logStep(toolLabels[tool.name] ?? "Formular prüfen…");
       }
@@ -201,11 +209,13 @@ async function main(): Promise<void> {
     userText: string,
     budget?: CorrectionBudget,
   ): Promise<void> => {
+    lastGenKey = "";
     const sub = await root.submit(
       { type: "input", content: userText },
       context,
     );
     const settled = await sub.wait(context);
+    trace.endGeneration();
     if (settled.status === "done" && settled.type === "input") {
       const answer = await root.commit(
         (tx) => tx.entry(AssistantEntry, settled.answer),
@@ -239,6 +249,7 @@ async function main(): Promise<void> {
             "⚠️ Abschlussprüfung nicht möglich. Sitzung und Formular manuell prüfen.";
         }
         if (open && budget?.allow(open)) {
+          trace.correction(open.length);
           logStep(verdict);
           return runTurn(
             "Prüfe mit vinted_inspect erneut die aktuellen offenen Felder. Bearbeite nur noch lösbare Lücken. Keine bereits bestätigten Felder überschreiben, keine Uploads wiederholen, fehlende Nachweise nicht erfinden. Wenn keine sichere Änderung möglich ist, nenne die fehlenden Angaben.",
@@ -254,6 +265,9 @@ async function main(): Promise<void> {
       );
     }
     const usage = await harness.usage(context);
+    trace.finish(usage.models);
+    if (binding.dir)
+      logStep("Laufzeiten: events.jsonl und performance.json im Draft-Ordner");
     console.log(`[Usage] ${JSON.stringify(usage.models)}`);
   };
 

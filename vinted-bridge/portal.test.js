@@ -14,6 +14,38 @@ function load(context, injection) {
   );
 }
 
+test("package selection is observable on fields even without a button", () => {
+  const radio = {
+    tagName: "INPUT",
+    checked: true,
+    closest: () => null,
+    hasAttribute: () => false,
+    getAttribute: (key) =>
+      ({
+        "data-testid": "1-package-size--cell",
+        type: "radio",
+        "aria-label": "Klein",
+      })[key] ?? null,
+    getBoundingClientRect: () => ({ width: 24, height: 24 }),
+  };
+  const context = {
+    window: {
+      getComputedStyle: () => ({ display: "block" }),
+      location: { href: "https://www.vinted.de/items/new" },
+    },
+    document: {
+      title: "Vinted",
+      readyState: "loading",
+      addEventListener() {},
+      querySelectorAll: (s) => (s.startsWith("input, textarea") ? [radio] : []),
+    },
+  };
+  load(context, "globalThis.snapshot=extractDomSnapshot;");
+  assert.equal(context.snapshot("test").fields[0].selected, true);
+  radio.checked = false;
+  assert.equal(context.snapshot("test").fields[0].selected, false);
+});
+
 // A portalled menu has no dropdown class, no form ancestry and no role=option.
 // This minimal DOM fixture deliberately exposes it only through the Radix wrapper.
 test("extracts fixed Radix portal buttons outside the form", () => {

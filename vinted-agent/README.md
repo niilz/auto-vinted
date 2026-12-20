@@ -4,7 +4,7 @@ Start und Kopplung: [Projektanleitung](../README.md). Der Agent nutzt `pi-durabl
 
 ## Ablauf und Wiederaufnahme
 
-Ab Userscript **1.2.0** prüft der Agent vor dem Modellstart das Browserprotokoll. Ein expliziter `--price` hat Vorrang vor der Modellantwort. Bei einer abgelehnten Eingabe prüft Rust die Seite erneut und bearbeitet unabhängige Schritte weiter. Ein Verbindungsfehler, ein Seitenwechsel oder ein Vinted-Fehler stoppt den Lauf. Die Zeile `[Formularprüfung]` stammt vom Host, nicht vom Modell. Unklare Pflichtfelder werden vorsichtshalber aufgeführt.
+Für die verbesserte Erkennung der Paketgröße das Userscript auf **1.2.1** aktualisieren. Ab Userscript **1.2.0** prüft der Agent vor dem Modellstart das Browserprotokoll. Ein expliziter `--price` hat Vorrang vor der Modellantwort. Bei einer abgelehnten Eingabe prüft Rust die Seite erneut und bearbeitet unabhängige Schritte weiter. Ein Verbindungsfehler, ein Seitenwechsel oder ein Vinted-Fehler stoppt den Lauf. Die Zeile `[Formularprüfung]` stammt vom Host, nicht vom Modell. Unklare Pflichtfelder werden vorsichtshalber aufgeführt.
 
 Nach dem ersten Arbeitsgang kann der Host **bis zu zwei zusätzliche Modellrunden** für offene Felder anfordern. Die zweite setzt eine kleinere Zahl offener Punkte voraus. Diese Runden können Kosten verursachen. Es gibt keinen automatischen Neustart von `create` und keinen automatischen zweiten Upload.
 
@@ -26,12 +26,28 @@ Am Prompt `du>` kannst du direkt korrigieren. Wenn der Agent eine Kennung `draft
 | `vinted_create` | Einmalig das Formular mit dem Rust-Workflow vorbereiten. |
 | `vinted_form_field` | Nach der Kategoriewahl neu sichtbare Eingabefelder und Optionen anhand aktueller IDs oder Handles auswählen. Bei `<select>` den exakten Optionsnamen übergeben. |
 | `vinted_measure_and_fill` | Messpunkte vom Gitter in cm umrechnen und Maße eintragen. |
+| `vinted_choose_category` | Einen nummerierten Kategoriepfad prüfen und bei Erfolg den blockierten Rust-Workflow ohne erneuten Upload fortsetzen. |
 | `vinted_update_attributes` | Marke, Größe, Zustand oder Paketgröße korrigieren. |
 
 Keine allgemeine Shell, keine freien Dateizugriffe, kein Speichern oder Veröffentlichen. Schätzungen werden eingetragen und als Prüfhinweise ausgegeben. Angaben aus `confirmed` sind eine Zuordnung des Modells, kein unabhängiger Nachweis. Das tatsächliche Formular kontrollieren.
 
 ## Daten und Kosten
 
+- Auch ohne Datenbank schreibt der Agent lokale Laufzeitdaten (siehe unten).
 - Ohne `--db` verbleibt die Unterhaltung im RAM. Mit `--db tmp/agent.sqlite` können Chat, Bilddaten und Tool-Ergebnisse lokal persistieren. Die DB gibt nach einem Neustart keine früheren Dateiberechtigungen zurück und setzt keine Browseraktionen automatisch fort.
 - Pi-OAuth wird aus `~/.pi/agent/auth.json` gelesen und bei Bedarf aktualisiert. Nur der Rust-Workflow `create` erhält Jev-Zugangsdaten aus der Umgebung. `.env` wird in `vinted-draft/` gesucht.
 - Die Agent-Usage kommt aus dem Harness. Jev meldet separat Aufrufe, Laufzeit und verfügbare Ein-/Ausgabetokens. Für eine unverbindliche Kostenschätzung die eigenen Tarife in **Euro pro Million Tokens** als `JEV_INPUT_EUR_PER_MILLION` und `JEV_OUTPUT_EUR_PER_MILLION` in der Prozessumgebung setzen. Fehlende Usage wird nicht als kostenlos gerechnet.
+
+## Kategoriesuche und Laufzeiten
+
+Jev bewertet zunächst das aktuelle Menü. Bei Unsicherheit erkundet Rust bis zu zwei Zweige und zwei Ebenen voraus, ohne probeweise Endkategorien auszuwählen. Bei einer Sackgasse kann die Suche eine Ebene zurückgehen. Insgesamt höchstens vier Untermenüs und zwei zusätzliche Jev-Vergleiche; nach fünf Sekunden startet die Suche keine weitere Erkundung (laufende Aufrufe können länger dauern). Die Bestätigungsschwelle bleibt bei 70 % für Passung und Auswahl. `tmp/drafts/category-cache/` speichert nur Menüpfade für 24 Stunden, keine Fotos oder Entscheidungen. Der Cache kann gelöscht werden. Vor dem Auswählen wird der Pfad live geprüft.
+
+Bei verbleibender Unsicherheit erhält der Agent nummerierte Pfade, sofern vorhanden. Die automatische Fortsetzung gilt nur für den laufenden Entwurf. Eine abgebrochene Fortsetzung nicht blind wiederholen: `--resume` dient weiterhin zur Live-Prüfung und Einzelkorrektur.
+
+Ab der Bindung an einen Entwurf werden die bis dahin gepufferten und alle folgenden Ereignisse in `events.jsonl` protokolliert. Keine Eingabetexte, Foto- oder DOM-Inhalte. `performance.json` fasst den letzten Agent-Prozess bis zur letzten Antwort zusammen. `--resume` beginnt eine neue `invocation` im gleichen Ereignisprotokoll. Zeiten in Millisekunden; Modellzeiten sind Beobachtungen aus `pi.live`, keine reine API-Latenz. Parallel laufende Aktionen überlappen sich. `cost_usd` betrifft nur das Agent-Modell.
+
+```bash
+# Aus dem Repository-Stamm: Läufe vergleichen und Kategorieentscheidungen ansehen.
+jq -s 'sort_by(.at) | map({at,elapsed_ms,generations,tools,jev_calls,bridge_commands,image_ms,corrections})' tmp/drafts/draft-*/performance.json
+jq 'select(.event | startswith("category."))' tmp/drafts/draft-ABC123/events.jsonl
+```

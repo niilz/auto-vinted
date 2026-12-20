@@ -32,7 +32,18 @@ sequenceDiagram
         Firefox->>Bridge: Quittung und aktueller DOM-Zustand
         Bridge-->>Rust: Ergebnis
     end
-    Rust->>Jev: Auswahl aus aktuellen Formularoptionen
+    opt Kategorie unsicher
+        Rust->>Bridge: Untermenüs erkunden, ggf. zum Elternpfad zurück
+        Rust->>Jev: Vollständige Pfade vergleichen
+        opt Weiterhin unsicher und Kandidaten vorhanden
+            Rust-->>Agent: Kategoriepfade, abhängige Schritte blockiert
+            Agent->>Vision: Nummerierte Pfade vorlegen
+            Vision-->>Agent: vinted_choose_category bei eindeutiger Zuordnung
+            Agent->>Rust: create --after-category ohne erneuten Upload
+            Rust->>Bridge: Pfad live prüfen und Endkategorie bestätigen
+        end
+    end
+    Rust->>Jev: Bei bestätigter Kategorie Material und Attribute ermitteln
     Rust->>Bridge: Attribute und Paketgröße eintragen
     Rust-->>Agent: Bericht und ggf. Messgitter
     opt Dynamische Maße erforderlich

@@ -41,6 +41,75 @@ fn sessions_are_private_disjoint_and_cannot_replay_an_upload() {
 }
 
 #[test]
+fn category_recovery_preserves_upload_and_cannot_replay() {
+    use vinted_draft::session::{StepStatus::*, Steps};
+    let root = common::test_tempdir("category-recovery-");
+    let mut session = DraftSession::create(root.path()).unwrap();
+    for phase in [
+        DraftState::Prepared,
+        DraftState::Uploading,
+        DraftState::Filling,
+        DraftState::AwaitingReview,
+    ] {
+        session.advance(phase).unwrap()
+    }
+    let mut steps = Steps::new(Some(&session));
+    steps.mark("Fotos", Verified).unwrap();
+    assert!(DraftSession::after_category(session.dir()).is_err());
+    steps.mark("Kategorie", NeedsReview).unwrap();
+    for field in ["Maße", "Material", "Attribute"] {
+        steps.mark(field, Blocked).unwrap();
+    }
+    let mut resumed = DraftSession::after_category(session.dir()).unwrap();
+    assert!(resumed.advance(DraftState::Uploading).is_err());
+    let mut steps = Steps::resume(&resumed).unwrap();
+    assert!(steps.mark("Fotos", Running).is_err());
+    use vinted_draft::{
+        materials::{MaterialAnalysis, MaterialOption},
+        workflow::{DraftWorkflowRequest, WorkflowHooks, run_draft_workflow},
+    };
+    let dom=serde_json::from_value(serde_json::json!({"url":"https://www.vinted.de/items/new","captured_at":"now","title":"Vinted"})).unwrap();
+    let mut bridge = common::QueueBridge::new(vec![dom]);
+    let report = run_draft_workflow::<
+        fn(&[MaterialOption]) -> Result<MaterialAnalysis, Box<dyn std::error::Error + Send + Sync>>,
+    >(
+        &mut bridge,
+        WorkflowHooks {
+            session: Some(&mut resumed),
+            ..Default::default()
+        },
+        None,
+        &DraftWorkflowRequest::default(),
+    )
+    .unwrap();
+    assert!(bridge.actions.is_empty());
+    assert_eq!(report.photos_uploaded, 0);
+    assert_eq!(report.steps["Fotos"], Verified);
+    assert_eq!(report.steps["Kategorie"], Verified);
+    assert!(!report.steps.contains_key("Attribute"));
+    assert!(!report.steps.contains_key("Material"));
+    let persisted: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(session.dir().join("steps.json")).unwrap()).unwrap();
+    assert_eq!(persisted, serde_json::to_value(&report.steps).unwrap());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            session
+                .dir()
+                .join("category.claim")
+                .metadata()
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    assert!(DraftSession::after_category(session.dir()).is_err());
+}
+
+#[test]
 fn private_helpers_enforce_owner_only_permissions() {
     use vinted_draft::session::{create_private_dir_all, write_private_file};
     let base = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tmp");

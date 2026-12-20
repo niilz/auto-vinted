@@ -27,6 +27,7 @@ export interface DomSnapshot {
   fields: DomControl[];
   buttons: DomControl[];
   open_options?: DomControl[];
+  overlays?: unknown[];
 }
 
 const DRAFT_CONTROL_IDS = new Set([

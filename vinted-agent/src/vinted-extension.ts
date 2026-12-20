@@ -617,6 +617,7 @@ export function createVintedExtension(
         throw new Error("Keine offene Messung");
       const { measurement } = state;
       const workDir = fs.mkdtempSync(path.join(measurement.dir, "reading-"));
+      fs.chmodSync(workDir, 0o700);
       const inputPath = path.join(workDir, "input.json");
       const reportPath = path.join(workDir, "report.json");
       const overlayPath = path.join(workDir, "overlay.png");
@@ -634,7 +635,10 @@ export function createVintedExtension(
           space: "pixels",
         })),
       };
-      fs.writeFileSync(inputPath, JSON.stringify(payload, null, 2), "utf8");
+      fs.writeFileSync(inputPath, JSON.stringify(payload, null, 2), {
+        encoding: "utf8",
+        mode: 0o600,
+      });
 
       const measRes = await run(
         [
@@ -649,7 +653,10 @@ export function createVintedExtension(
         vintedDraftDir,
       );
       const measStdout = formatRunOutput(measRes);
-      fs.writeFileSync(reportPath, measStdout, "utf8");
+      fs.writeFileSync(reportPath, measStdout, {
+        encoding: "utf8",
+        mode: 0o600,
+      });
 
       const fillRes = await run(
         ["bridge-exec", "auto-measurements", "--report", reportPath],

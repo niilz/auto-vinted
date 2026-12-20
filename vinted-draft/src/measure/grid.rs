@@ -166,9 +166,11 @@ fn render_single_grid(
     }
 
     if let Some(parent) = out_path.parent() {
-        fs::create_dir_all(parent)?;
+        crate::session::create_private_dir_all(parent)?;
     }
-    canvas.save(out_path)?;
+    let mut png = Vec::new();
+    canvas.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)?;
+    crate::session::write_private_file(out_path, &png)?;
     Ok(())
 }
 

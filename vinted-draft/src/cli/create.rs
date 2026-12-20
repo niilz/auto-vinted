@@ -147,7 +147,10 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
             Some(p) => p.clone(),
             None => {
                 let p = session.dir().join("analysis.json");
-                fs::write(&p, serde_json::to_string_pretty(&analysis)?)?;
+                vinted_draft::session::write_private_file(
+                    &p,
+                    serde_json::to_string_pretty(&analysis)?.as_bytes(),
+                )?;
                 p
             }
         };

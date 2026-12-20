@@ -2,6 +2,7 @@
 .local
 AGENTS.md
 HANDOVER.md
+SESSION.md
 
 # Python and local data
 .venv/

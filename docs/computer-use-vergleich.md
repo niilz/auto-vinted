@@ -12,7 +12,7 @@
 | Rechnerischer Sol-Preis              |               0,4720 USD |                   0,0527 USD |
 | Zusätzliche Jev-Anfragen             |                        0 |                           11 |
 
-**In diesem Fall** dauerte Computer Use etwa **3,5-mal so lange**. Es verarbeitete **25,7-mal so viele Sol-Tokens** und hatte einen **8,95-mal so hohen rechnerischen Sol-Preis**. Das ist kein Vergleich der Gesamtkosten: Die Jev-Kosten fehlen, und der Host nutzte ein Abo. Die Zahlen stammen von **einem Kleidungsstück, einem Host-Lauf und zwei Rust-Läufen**.
+**In diesem Fall** dauerte Computer Use etwa **3,5-mal so lange**. Es verarbeitete **25,7-mal so viele Sol-Tokens** und hatte einen **8,95-mal so hohen rechnerischen Sol-Preis**. Das ist kein Vergleich der Gesamtkosten: Jev kommt auf der Rust-Seite hinzu (geschätzt 0,0021 USD), und der Host nutzte ein Abo. Die Zahlen stammen von **einem Kleidungsstück, einem Host-Lauf und zwei Rust-Läufen**.
 
 ## Was wurde verglichen?
 
@@ -139,6 +139,20 @@ Verhältnis      = 0,4720266 / 0,05273795 ≈ 8,95
 Für Cache-Schreibvorgänge fiel in diesen Läufen kein Betrag an. Ein Schreibpreis lässt sich daraus nicht ableiten. Trotz des niedrigen Lesepreises verursachte der gelesene Kontext rund **48 % des kalkulierten Host-Preises**. Das erklärt, warum eine hohe Cache-Quote und ein hoher Gesamtverbrauch gleichzeitig möglich sind.
 
 **Was hat das Abo tatsächlich gekostet?** Der Host lief über eine Subscription. `totalFromProvider` war nicht als wahr ausgewiesen. Die Beträge sind rechnerische API-Äquivalente, weder nachgewiesene Zusatzkosten noch ein Maß für das verbrauchte Abo-Kontingent. Für einen vollständigen Preisvergleich bräuchten wir außerdem die tatsächliche Jev-Abrechnung. Die 51.564 Jev-Tokens pro Rust-Lauf dürfen nicht einfach mit Sol-Preisen multipliziert werden.
+
+### Wie teuer sind die spezialisierten Jev-Entscheidungen?
+
+Für `jev-1.14.0` nennt [TypeSafe](https://docs.typesafe.ai/models.md) einen Standardpreis von 0,042 USD je Million Eingabetokens, Ausgabe kostenlos. Die folgende Schätzung verwendet diesen Tarif ohne regionale Aufschläge oder Rabatte. Für jede Zeile: `jev.request` nach `purpose` gruppieren, Anfragen, `elapsed_ms` und `input_tokens` über beide Läufe summieren und jeweils durch zwei teilen. Preis = Eingabetokens × 0,042 / 1.000.000.
+
+| Jev-Aufgabe pro COS-Lauf                             | Anfragen | Eingabetokens | Summe der Anfragezeiten |             USD |
+| ---------------------------------------------------- | -------: | ------------: | ----------------------: | --------------: |
+| `category`                                           |        3 |        12.428 |                1.026 ms |     0,000521976 |
+| `materials`                                          |        3 |        14.239 |                1.285 ms |     0,000598038 |
+| `color`                                              |        1 |         4.365 |                371,5 ms |     0,000183330 |
+| **Diese drei Aufgaben**                              |    **7** |    **31.032** |          **2.682,5 ms** | **0,001303344** |
+| **Alle inkl. `overview`, `label_scan`, `condition`** |   **11** |    **49.494** |            **4.189 ms** | **0,002078748** |
+
+Die sieben Anfragen betreffen nur die genannten Entscheidungen. Der gemeinsam genutzte Etikettenscan steht in der Gesamtzeile. Lokale Bildverarbeitung, Menübedienung und Wartezeiten auf das Formular fehlen in beiden Zeitangaben. Die Summe ist keine garantierte Zeitersparnis bei einem Modellwechsel. Zusammen mit Sol ergeben sich rechnerisch 0,054816698 USD pro Rust-Lauf. Weniger Modellaufrufe allein sind deshalb kein gutes Optimierungsziel.
 
 ## Was folgt daraus für die Architektur?
 

@@ -33,6 +33,8 @@ node scripts/check-markdown-links.mjs
   # The userscript integration test launches this binary on a random loopback port.
   cargo build --locked
   cargo test --locked -j 1
+  cargo test --locked -j 1 --example listing_benchmark
+  cargo test --locked -j 1 --example form_recorder
 )
 npm --prefix vinted-agent run format:check
 npm --prefix vinted-agent test

@@ -1,9 +1,0 @@
-{
-  "manifest_version": 2,
-  "name": "Eigene Inserate lokal archivieren",
-  "version": "0.1.0",
-  "description": "Liest das konfigurierte Profil und dessen Artikel einmalig in einem eigenen Tab.",
-  "permissions": ["http://127.0.0.1/*", "https://www.vinted.de/*"],
-  "browser_action": { "default_title": "Lokaler Import" },
-  "background": { "scripts": ["config.js", "background.js"] }
-}

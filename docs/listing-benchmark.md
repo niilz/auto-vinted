@@ -61,6 +61,61 @@ Nicht erfasst werden etwa Suchergebnisse nach Markeneingabe, nicht gerenderte Op
 2. Attribute bei vorgegebener Kategorie separat auswerten. Nur die jeweiligen Optionslisten übergeben, keine Referenzwerte. Die Marke kann ohne Suche fehlen. Fehlende Menüabdeckung getrennt von Modellfehlern zählen.
 3. Jev ist für Kategorie, Material und Farbe der bestehende Vergleichsmaßstab, nicht nur ein Fallback. Pro Aufgabe Treffer, offene Entscheidungen, Eskalationen, Modellzeit, Bildaufbereitung und Kosten vergleichen. Die [COS-Messwerte](computer-use-vergleich.md#wie-teuer-sind-die-spezialisierten-jev-entscheidungen) zeigen, warum weniger Anfragen nicht automatisch schneller oder günstiger sind. Der Recorder selbst führt keinen Modellvergleich aus.
 
+### Menüvergleich ausführen und abrechnen
+
+`compare` ist ein eigener, kostenpflichtiger Modelltest, ohne Browserzugriff. Er liest alle `recorder-*.json` aus `tmp/form-snapshots/`. Nur wenn Farbe, Material und Zustand jeweils als eindeutige Liste in derselben Reihenfolge vorliegen, werden diese drei Listen verwendet. Bei anderen Menüs oder fehlenden Feldern abbrechen, nicht künstlich durch Referenzwerte ergänzen. Kategorie, Größe und Marke sind nicht Teil dieses Tests.
+
+```bash
+umask 077
+npm --prefix vinted-agent run build
+cargo build --locked --manifest-path vinted-draft/Cargo.toml --example listing_benchmark
+bench=vinted-draft/target/debug/examples/listing_benchmark
+run=run-XXXXXX
+dir="tmp/listing-benchmark/$run"
+# Ausschließlich für Fotos mit Freigabe für beide Anbieter.
+"$bench" compare "$run" jev case-01 case-04 case-05 2>>"$dir/jev.log"
+"$bench" compare "$run" sol case-01 case-04 case-05 2>>"$dir/sol.log"
+# Nach Prüfung: nur die noch fehlenden Fälle.
+"$bench" compare "$run" jev --all 2>>"$dir/jev.log"
+"$bench" compare "$run" sol --all 2>>"$dir/sol.log"
+"$bench" report "$run" <"$dir/jev.log" >"$dir/report.json"
+```
+
+Die Ergebnisse liegen getrennt unter `jev-menu-<Hash>/` und `sol-menu-<Hash>/`. Der Hash kennzeichnet die drei Optionslisten, nicht Bilder, Modell- oder Promptversion. Veränderte Listen starten eine neue Ergebnisserie und können erneut Kosten verursachen. Für geänderte Prompts, Code oder Aufnahmen einen frischen Testordner und neue Protokolle nutzen. `report` läuft offline, prüft die Jev-Fallmarker samt Fotoanzahl und liest zur selben Menükennung die privaten Ergebnisdateien beider Varianten. Die stderr-Protokolle aufbewahren: Jev meldet seine Anfragezeiten und Tokens dort, nicht über die Feldantwort. Sol liefert Nutzungsdaten über Pi. Die Standardpreisrechnung für Jev 1.14 verwendet 42 USD je Milliarde Eingabetokens, Ausgabe kostenlos. Die Summen sind keine Rechnungsbeträge.
+
+**Was wird verglichen?** Zwei Arbeitsabläufe mit identischen Ausgangsfotos, keine isolierte Messung der Modelle. Jev nutzt wie im Entwurfsprozess das erste Foto für Farbe und Zustand, sucht auf allen Fotos nach Etiketten und prüft beim besten bestätigten Materialetikett einen lokalen Ausschnitt. Die üblichen Konfidenzgrenzen bleiben erhalten. Sol erhält alle Fotos gemeinsam, die Optionen als Tool-Schema und einen Auftrag für alle drei Felder. Maximal zwei Farben und drei Materialien. Keine nachträgliche Korrektur oder Agentenhilfe. `wall_ms` umfasst pro Fall die Ausführung inklusive lokaler Bildarbeit bzw. Node-Start, aber nicht Speicherung, Browserbedienung oder die initiale Jev-Client-Erzeugung. `elapsed_ms` summiert nur die Modellaufrufe.
+
+### Ergebnis: 12 Artikel, 105 Fotos, sieben Kategoriepfade
+
+Ein Durchgang je Variante im Debug-Build, keine Wiederholungen zur Streuungsmessung. Pilot mit drei Artikeln, dann neun weitere ohne Änderung der Fragen. Menükennung `96b43bf323e6ca1a`: 29 Farben, 55 Materialien, fünf Zustände. Die beiden Anbieter liefen zeitweise parallel; die Zeiten sind Summen der je Fall gemessenen Intervalle, kein kontrollierter Durchsatztest.
+
+| Feld     | Jev exakt / anders / offen | Sol exakt / anders / offen |
+| -------- | -------------------------: | -------------------------: |
+| Farbe    |                  5 / 4 / 3 |                  4 / 8 / 0 |
+| Material |                  2 / 1 / 9 |                  3 / 3 / 6 |
+| Zustand  |                 0 / 0 / 12 |                 2 / 10 / 0 |
+
+| Gesamte Serie           |        Jev 1.14 | GPT-6.2 Sol, medium |
+| ----------------------- | --------------: | ------------------: |
+| Modellanfragen          |             146 |                  12 |
+| Eingabetokens           |         709.634 |             238.977 |
+| Ausgabetokens           |          22.079 |                 724 |
+| Summe der Anfragezeiten |        60,511 s |            83,720 s |
+| Summe der Fallzeiten    |       254,150 s |            86,390 s |
+| Kalkulierter Preis      | 0,029804628 USD |        0,485194 USD |
+
+Sol hatte keine Cache-Zugriffe. Von den Jev-Anfragen entfielen 105 auf den gemeinsamen Etikettenscan (42,888 s), 15 auf die Materialprüfung (5,632 s), 14 auf Farben (6,335 s) und zwölf auf den Zustand (5,656 s). Fünf Artikel hatten einen als lesbar bewerteten Materialausschnitt. Der Scan prüft auch andere Etiketten, obwohl Marke und Größe hier nicht bewertet werden.
+
+**Kontrollmessung ohne Netzwerk:** Für die drei Pilotfälle mit 14, sieben und zehn Fotos jeweils `JevPhoto::new` für das erste Bild und anschließend für jedes Bild einschließlich des ersten aufrufen. Das bildet die Aufbereitung des Übersichtsbildes und des Etikettenscans nach, ohne Fragen zu senden. Gemessen: 6,504 + 14,005 + 20,292 = 40,801 s. Zum Vergleich: 59,197 s Fallzeit abzüglich 18,132 s Anfragezeit = 41,065 s. Die Bildaufbereitung erklärt damit im Pilot fast die gesamte Differenz. Die doppelte Aufbereitung des ersten Fotos kostete im Kontrolllauf 3,795 s. Das ist keine Messung der tatsächlich erzielbaren Einsparung.
+
+Konsequenz: Die Jev-Farbentscheidung und die Kategorieauswahl nicht allein wegen der Zahl der Anfragen ersetzen. Kategorie war nicht Gegenstand dieses Tests. Beim Material zuerst die Bildaufbereitung optimieren; beim Zustand zwischen Enthaltung und einer abweichenden, subjektiven Bewertung unterscheiden. Aus den zwölf Inseraten ergibt sich keine objektive Zustandsbewertung.
+
+### Maße ohne Formularfeld
+
+Bei den sieben aufgezeichneten Pfaden erschienen direkt nach der Kategorieauswahl keine Maßfelder. Das ist keine dauerhafte Regel für Hosen, Jacken oder Schuhe. Nach weiteren Eingaben erneut das Formular prüfen. Fehlt dann ein passendes Feld, sind vom Verkäufer genannte oder zuverlässig gemessene Maße mit Messweise und Einheit in der Beschreibung sinnvoll, etwa „Flach gemessen ist der Bund 41 cm breit.“ Eine Etikettgröße ersetzt keine Messung. Ohne Maßstab oder bestätigte Angaben nichts ergänzen. Die historischen Fotos eignen sich nicht zur Überprüfung der Messgenauigkeit.
+
+Die noch ausstehende formularunabhängige Messung ist unter [Offene Arbeiten](../README.md#offene-arbeiten) erfasst.
+
 ## Vorhersagen auswerten
 
 Vorhersagen als eigene JSON-Datei unter `tmp/` ablegen. Beispiel mit fiktiven Daten:

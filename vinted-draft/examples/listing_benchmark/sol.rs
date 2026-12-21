@@ -5,7 +5,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-pub(super) fn predict(root: &Path, run_name: &str, cases: &[String]) -> Result<(), Error> {
+pub(super) fn directory(root: &Path, run_name: &str) -> Result<PathBuf, Error> {
     if !run_name.starts_with("run-")
         || !run_name
             .bytes()
@@ -17,18 +17,38 @@ pub(super) fn predict(root: &Path, run_name: &str, cases: &[String]) -> Result<(
     if !root.symlink_metadata()?.is_dir() || !dir.symlink_metadata()?.is_dir() {
         return Err("Ungültiger Testordner".into());
     }
+    Ok(dir)
+}
+
+pub(super) fn predict(root: &Path, run_name: &str, cases: &[String]) -> Result<(), Error> {
+    let dir = directory(root, run_name)?;
+    adapter(&dir, cases, "sol", None)
+}
+
+pub(super) fn adapter(
+    dir: &Path,
+    cases: &[String],
+    variant: &str,
+    menus: Option<&Value>,
+) -> Result<(), Error> {
     let script =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../vinted-agent/dist/benchmark-sol.js");
     if !script.is_file() {
         return Err("Zuerst npm --prefix vinted-agent run build ausführen".into());
     }
-    run(&dir, cases, |images| {
+    run_cases(dir, cases, variant, |paths| {
+        let images = encode(paths)?;
         let mut child = Command::new("node")
             .arg(&script)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
-        let sent = serde_json::to_writer(child.stdin.take().ok_or("stdin fehlt")?, &images);
+        let stdin = child.stdin.take().ok_or("stdin fehlt")?;
+        let sent = if let Some(menus) = menus {
+            serde_json::to_writer(stdin, &json!({"images":images, "menus":menus}))
+        } else {
+            serde_json::to_writer(stdin, &images)
+        };
         let output = child.wait_with_output()?;
         sent?;
         if !output.status.success() {
@@ -38,13 +58,13 @@ pub(super) fn predict(root: &Path, run_name: &str, cases: &[String]) -> Result<(
     })
 }
 
-fn numbered(name: &str, prefix: &str, suffix: &str) -> bool {
+pub(super) fn numbered(name: &str, prefix: &str, suffix: &str) -> bool {
     name.strip_prefix(prefix)
         .and_then(|s| s.strip_suffix(suffix))
         .is_some_and(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn inputs(path: &Path) -> Result<Vec<String>, Error> {
+pub(super) fn inputs(path: &Path) -> Result<Vec<PathBuf>, Error> {
     if !path.symlink_metadata()?.is_dir() {
         return Err("Ungültiger Bildordner".into());
     }
@@ -63,16 +83,21 @@ fn inputs(path: &Path) -> Result<Vec<String>, Error> {
         return Err("Unerwartete Fotoanzahl".into());
     }
     photos.sort();
+    Ok(photos)
+}
+
+fn encode(photos: &[PathBuf]) -> Result<Vec<String>, Error> {
     photos
-        .into_iter()
+        .iter()
         .map(|file| Ok(STANDARD.encode(fs::read(file)?)))
         .collect()
 }
 
-fn run(
+pub(super) fn run_cases(
     dir: &Path,
     cases: &[String],
-    mut predict: impl FnMut(Vec<String>) -> Result<Value, Error>,
+    variant: &str,
+    mut predict: impl FnMut(&[PathBuf]) -> Result<Value, Error>,
 ) -> Result<(), Error> {
     let input = dir.join("inputs");
     if !input.symlink_metadata()?.is_dir() {
@@ -98,7 +123,7 @@ fn run(
     {
         return Err("Explizite Fallnummern oder --all erforderlich".into());
     }
-    let out = dir.join("sol");
+    let out = dir.join(variant);
     fs::create_dir_all(&out)?;
     if !out.symlink_metadata()?.is_dir() {
         return Err("Ungültiger Ausgabeordner".into());
@@ -118,7 +143,12 @@ fn run(
             let mut dest = fs::File::create_new(&file)?;
             writeln!(dest, "{{\"pending\":true}}")?;
             eprintln!("{case}: {} Fotos", images.len());
-            let response = predict(images)?;
+            let start = std::time::Instant::now();
+            let mut response = predict(&images)?;
+            if !response.is_object() {
+                return Err("Ungültige Modellantwort".into());
+            }
+            response["wall_ms"] = json!(start.elapsed().as_millis());
             atomic_json(&file, &response)?;
             eprintln!("{case}: {}", response["usage"]);
             response

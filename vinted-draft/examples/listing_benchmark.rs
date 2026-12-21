@@ -29,6 +29,14 @@ fn main() -> Result<(), Error> {
         [cmd, name, cases @ ..] if cmd == "predict" => {
             sol::predict(&tmp.join("listing-benchmark"), name, cases)?;
         }
+        [cmd, name, provider, cases @ ..] if cmd == "compare" => {
+            comparison::compare(&tmp, name, provider, cases)?;
+        }
+        [cmd, name] if cmd == "report" => {
+            let log = io::read_to_string(io::stdin().lock())?;
+            let result = report::summarize(&tmp.join("listing-benchmark"), name, &log)?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        }
         [cmd, dir, file] if cmd == "score" => {
             let refs = serde_json::from_slice(&fs::read(Path::new(dir).join("references.json"))?)?;
             let predictions = serde_json::from_slice(&fs::read(file)?)?;
@@ -37,7 +45,7 @@ fn main() -> Result<(), Error> {
                 serde_json::to_string_pretty(&score(&refs, &predictions)?)?
             );
         }
-        _ => return Err("Erwartet: prepare | predict <run-Name> <case-NN ...|--all> | score <Testordner> <Vorhersagen.json>".into()),
+        _ => return Err("Erwartet: prepare | predict <run-Name> <case-NN ...|--all> | compare <run-Name> <jev|sol> <case-NN ...|--all> | report <run-Name> | score <Testordner> <Vorhersagen.json>".into()),
     }
     Ok(())
 }
@@ -212,6 +220,10 @@ fn score(refs: &Value, predictions: &Value) -> Result<Value, Error> {
     Ok(report)
 }
 
+#[path = "listing_benchmark/comparison.rs"]
+mod comparison;
+#[path = "listing_benchmark/report.rs"]
+mod report;
 #[path = "listing_benchmark/sol.rs"]
 mod sol;
 

@@ -1,5 +1,13 @@
 use super::*;
 
+fn run(
+    dir: &Path,
+    cases: &[String],
+    mut predict: impl FnMut(Vec<String>) -> Result<Value, Error>,
+) -> Result<(), Error> {
+    run_cases(dir, cases, "sol", |paths| predict(encode(paths)?))
+}
+
 #[test]
 fn only_numbered_images_reach_the_adapter_and_completed_cases_are_skipped() {
     let tmp = tempfile::tempdir_in(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tmp")).unwrap();

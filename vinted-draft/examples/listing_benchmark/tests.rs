@@ -1,5 +1,113 @@
 use super::*;
 
+#[test]
+fn report_counts_only_complete_matching_jev_requests() {
+    let lines = r#"Vergleich: jev-menu-1234567890abcdef
+case-01: 1 Fotos
+{"event":"jev.request","ok":true,"purpose":"label_scan","elapsed_ms":120,"input_tokens":1000,"output_tokens":12}
+{"event":"jev.request","ok":true,"purpose":"condition","elapsed_ms":100,"input_tokens":2000,"output_tokens":15}
+{"event":"jev.request","ok":true,"purpose":"color","elapsed_ms":80,"input_tokens":2000,"output_tokens":12}
+case-01: {"model":"jev-1.14.0","photos":1}"#;
+    let (hash, totals) = report::requests(lines, &json!({"case-01":1})).unwrap();
+    assert_eq!(hash, "1234567890abcdef");
+    assert_eq!(totals["requests"], 3);
+    assert_eq!(totals["input"], 5000);
+    assert_eq!(totals["output"], 39);
+    assert_eq!(totals["elapsed_ms"], 300);
+    for invalid in [
+        lines.replace("true", "false"),
+        lines.replace("2000", "null"),
+        format!("{lines}\n{lines}"),
+        lines.replace("label_scan", "color"),
+        format!("{lines}\nVergleich: jev-menu-0000000000000000"),
+    ] {
+        assert!(report::requests(&invalid, &json!({"case-01":1})).is_err());
+    }
+}
+
+#[test]
+fn report_joins_matching_variants_without_counting_non_tested_fields() {
+    let tmp = tempfile::tempdir_in(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tmp")).unwrap();
+    let dir = tmp.path().join("run-example");
+    fs::create_dir_all(dir.join("inputs/case-01")).unwrap();
+    fs::write(dir.join("inputs/case-01/01.jpg"), "sample").unwrap();
+    let fields = json!({"Farbe":["Blau"],"Material":[],"Zustand":null});
+    fs::write(dir.join("references.json"), json!({"case-01":{"Kategorie":["Jacken"],"Farbe":["Blau"],"Material":["Wolle"],"Zustand":"Gut","Größe":"M","Marke":"Example"}}).to_string()).unwrap();
+    let mut log = String::from("Vergleich: jev-menu-1234567890abcdef\ncase-01: 1 Fotos\n");
+    for purpose in ["color", "condition", "label_scan"] {
+        log.push_str(&json!({"event":"jev.request","ok":true,"purpose":purpose,"input_tokens":100,"output_tokens":10,"elapsed_ms":20}).to_string());
+        log.push('\n');
+    }
+    log.push_str(r#"case-01: {"model":"jev-1.14.0","photos":1}"#);
+    for (provider, usage) in [
+        ("jev", json!({"model":"jev-1.14.0","photos":1})),
+        (
+            "sol",
+            json!({"model":"gpt-6.2-sol","input":100,"output":10,"tokens":110,"cache_read":0,"cache_write":0,"cost_usd":0.0003,"elapsed_ms":210}),
+        ),
+    ] {
+        let out = dir.join(format!("{provider}-menu-1234567890abcdef"));
+        fs::create_dir(&out).unwrap();
+        fs::write(
+            out.join("case-01.json"),
+            json!({"usage":usage,"fields":fields,"wall_ms":300}).to_string(),
+        )
+        .unwrap();
+    }
+    let report = report::summarize(tmp.path(), "run-example", &log).unwrap();
+    assert_eq!(report["sol"]["fields"]["Farbe"]["matched"], 1);
+    assert_eq!(report["jev"]["fields"]["Zustand"]["missing"], 1);
+    assert_eq!(report["jev"]["fields"].as_object().unwrap().len(), 3);
+    assert_eq!(report["sol"]["usage"]["tokens"], 110);
+    assert_eq!(report["jev"]["usage"]["input"], 300);
+    assert_eq!(report["jev"]["usage"]["cost_usd"], 0.0000126);
+    fs::remove_file(dir.join("sol-menu-1234567890abcdef/case-01.json")).unwrap();
+    assert!(report::summarize(tmp.path(), "run-example", &log).is_err());
+}
+
+#[test]
+fn menu_comparison_strips_path_and_rejects_missing_or_changed_options() {
+    let snap = json!({"version":1,"path":["secret"],"menus":[
+        {"trigger":"color-select-dropdown-input","options":["Blau"]},
+        {"trigger":"category-material-multi-list-input","options":["Wolle"]},
+        {"trigger":"category-condition-single-list-input","options":["Gut"]},
+        {"trigger":"brand-select-dropdown-input","options":["secret"]}
+    ]});
+    let expected = json!({"Farbe":["Blau"],"Material":["Wolle"],"Zustand":["Gut"]});
+    assert_eq!(
+        comparison::shared(&[snap.clone(), snap.clone()]).unwrap(),
+        expected
+    );
+    for options in [
+        json!([]),
+        json!(["Rot"]),
+        json!(["Blau", "Blau"]),
+        json!([null]),
+    ] {
+        let mut other = snap.clone();
+        other["menus"][0]["options"] = options;
+        assert!(comparison::shared(&[snap.clone(), other]).is_err());
+    }
+    assert!(comparison::shared(&[]).is_err());
+}
+
+#[test]
+fn comparison_uses_separate_results_and_never_opens_references() {
+    let tmp = tempfile::tempdir_in(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tmp")).unwrap();
+    let case = tmp.path().join("inputs/case-01");
+    fs::create_dir_all(&case).unwrap();
+    fs::write(case.join("01.jpg"), b"photo").unwrap();
+    fs::write(tmp.path().join("references.json"), "not JSON").unwrap();
+    for variant in ["jev-menu", "sol-menu"] {
+        sol::run_cases(tmp.path(), &["--all".to_owned()], variant, |paths| {
+            assert_eq!(paths, [case.join("01.jpg")]);
+            Ok(json!({"fields":{"Zustand":"Gut"}}))
+        })
+        .unwrap();
+        assert!(tmp.path().join(variant).join("predictions.json").is_file());
+    }
+}
+
 fn fixture() -> tempfile::TempDir {
     let tmp = tempfile::tempdir_in(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tmp")).unwrap();
     let source = tmp.path().join("export/private-slug");

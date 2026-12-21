@@ -19,6 +19,37 @@ test("Sol benchmark creates a clean, photo-only context per case", () => {
   assert.throws(() => photoRequest({ references: "wrong" }));
 });
 
+test("menu comparison exposes only the three shared option lists and validates picks", () => {
+  const menus = {
+    Farbe: ["Blau", "Grün"],
+    Material: ["Wolle"],
+    Zustand: ["Gut"],
+  };
+  const request = photoRequest(["jpegOne"], menus);
+  assert.match(JSON.stringify(request), /Wolle/);
+  assert.doesNotMatch(JSON.stringify(request), /Kategorie|Marke|Größe/);
+  const call = {
+    type: "toolCall" as const,
+    id: "1",
+    name: "record_listing",
+    arguments: { Farbe: ["Blau"], Material: [], Zustand: "" },
+  };
+  assert.deepEqual(prediction([call], menus), call.arguments);
+  const invalid: Record<string, string | string[]>[] = [
+    { Farbe: ["Rot"] },
+    { Material: ["Wolle", "Wolle"] },
+    { Zustand: "Neu" },
+    { Marke: "x" },
+  ];
+  for (const bad of invalid)
+    assert.throws(() =>
+      prediction(
+        [{ ...call, arguments: { ...call.arguments, ...bad } }],
+        menus,
+      ),
+    );
+});
+
 test("accept a single structured answer, never arbitrary tool calls or extra fields", () => {
   const fields = {
     Kategorie: ["Damen", "Schuhe"],

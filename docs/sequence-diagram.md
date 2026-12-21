@@ -16,6 +16,12 @@ sequenceDiagram
     end
     Firefox->>Bridge: Authentifizierte Abfrage mit Tab-ID
     User->>Agent: Fotos freigeben, optional Preis
+    opt Nur bei --once --new-tab
+        Agent->>Rust: bridge-exec open-tab
+        Rust->>Bridge: Neue Sitzung und Einmalkennung reservieren
+        Bridge-->>Firefox: Testtab-Erweiterung holt Öffnungsauftrag ab
+        Firefox->>Bridge: Neues Formular mit Kennung und Tab-ID melden
+    end
     Agent->>Rust: bridge-exec inspect
     Rust->>Bridge: Formular prüfen, Agentenlauf binden
     Agent->>Rust: preview (lokal, metadatenfrei)
@@ -44,7 +50,8 @@ sequenceDiagram
         end
     end
     Rust->>Jev: Bei bestätigter Kategorie Material und Attribute ermitteln
-    Rust->>Bridge: Attribute und Paketgröße eintragen
+    Rust->>Bridge: Bestätigte Attribute eintragen, Maßfelder neu auslesen
+    Rust->>Bridge: Paketgröße prüfen, eindeutige Vorauswahl erhalten
     Rust-->>Agent: Bericht und ggf. Messgitter
     opt Dynamische Maße erforderlich
         Agent->>Vision: Freigegebene Gitter und Messanleitung
@@ -56,6 +63,16 @@ sequenceDiagram
         Agent->>Rust: Live-Feld prüfen und auswählen
         Rust->>Bridge: Aktuelle ID oder Handle
     end
+    opt Sitzung mit Sollwerten gebunden
+        Agent->>Rust: Live-Abschlussprüfung (inspect)
+        Rust->>Bridge: Aktuellen Formularzustand ermitteln
+        Rust-->>Agent: Werte, Fotoelemente, offene Felder
+        Agent->>Agent: Mit Sollwerten vergleichen, ggf. begrenzte Korrekturrunden
+        Agent-->>User: Formularprüfung des Hosts
+    end
     Agent-->>User: Bericht mit Warnungen und Schätzungen
+    opt Nur bei --once --new-tab
+        Agent->>Rust: bridge-exec finish-tab (Tab bleibt offen)
+    end
     User->>Firefox: Selbst prüfen und ggf. als Entwurf speichern
 ```

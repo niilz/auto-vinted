@@ -9,7 +9,9 @@ Die Erweiterung öffnet auf Anforderung der Rust-Bridge genau ein neues Vinted-V
 3. Unter `about:debugging#/runtime/this-firefox` die bisherige lokale Testerweiterung entfernen, falls noch geladen. Über „Temporäres Add-on laden…“ `firefox-tab-test/manifest.json` auswählen.
 4. Im Firefox-Erweiterungsmenü „Vinted – neue Testtabs“ öffnen. Den Inhalt von `~/.local/state/auto-vinted/tabs.token` aus dem Container **nur im Popup dieser Erweiterung** eingeben und „Koppeln“ anklicken. Die Zwischenablage leeren. Keine Schlüssel in den Chat kopieren.
 
-`tabs.token` berechtigt nur zum Abholen eines einzelnen Öffnungsauftrags, nicht zum Steuern des Formulars. Der Schlüssel wird beim Bridge-Start neu erzeugt und im Add-on nur im Arbeitsspeicher gehalten. Nach einem Neustart der Bridge erneut koppeln. Firefox entfernt temporäre Add-ons beim Neustart.
+Das Popup sollte „Verbunden – wartet auf Tab-Anforderung“ anzeigen. Bei einem Fehler zuerst den Userscript-Link aus Schritt 2 **in Firefox auf dem Host** prüfen. Ist er nicht erreichbar, Port 4720 privat weiterleiten. Danach noch einmal koppeln.
+
+`tabs.token` berechtigt nur zum Abholen von Öffnungsaufträgen, nicht zum Steuern des Formulars. Die Kennung für den jeweiligen neuen Tab ist einmalig. Der Schlüssel wird beim Bridge-Start neu erzeugt und im Add-on nur im Arbeitsspeicher gehalten. Nach einem Neustart der Bridge erneut koppeln. Firefox entfernt temporäre Add-ons beim Neustart.
 
 ## Lauf
 

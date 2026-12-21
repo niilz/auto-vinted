@@ -4,7 +4,7 @@ Start und Kopplung: [Projektanleitung](../README.md). Der Agent nutzt `pi-durabl
 
 ## Ablauf und Wiederaufnahme
 
-Für die Erkennung vorausgewählter Paketgrößen das Userscript auf **1.2.2** aktualisieren. Ohne ausdrückliche Größenangabe bleibt die vorhandene Vinted-Auswahl erhalten. Ein bloßes „Empfohlen“-Badge zählt nicht als Auswahl. Ab Userscript **1.2.0** prüft der Agent vor dem Modellstart das Browserprotokoll. Ein expliziter `--price` hat Vorrang vor der Modellantwort. Bei einer abgelehnten Eingabe prüft Rust die Seite erneut und bearbeitet unabhängige Schritte weiter. Ein Verbindungsfehler, ein Seitenwechsel oder ein Vinted-Fehler stoppt den Lauf. Die Zeile `[Formularprüfung]` stammt vom Host, nicht vom Modell. Unklare Pflichtfelder werden vorsichtshalber aufgeführt.
+Das mitgelieferte Userscript **1.3.0** installieren. Es enthält die Erkennung vorausgewählter Paketgrößen und unterstützt `--new-tab`. Ohne ausdrückliche Größenangabe bleibt die vorhandene Vinted-Auswahl erhalten. Ein bloßes „Empfohlen“-Badge zählt nicht als Auswahl. Vor dem Modellstart prüft der Agent das Browserprotokoll `draft-v2`, nicht die Versionsnummer. Ein expliziter `--price` hat Vorrang vor der Modellantwort. Bei einer abgelehnten Eingabe prüft Rust die Seite erneut und bearbeitet unabhängige Schritte weiter. Ein Verbindungsfehler, ein Seitenwechsel oder ein Vinted-Fehler stoppt den Lauf. Die Zeile `[Formularprüfung]` stammt vom Host, nicht vom Modell. Unklare Pflichtfelder werden vorsichtshalber aufgeführt.
 
 Nach dem ersten Arbeitsgang kann der Host **bis zu zwei zusätzliche Modellrunden** für offene Felder anfordern. Die zweite setzt eine kleinere Zahl offener Punkte voraus. Diese Runden können Kosten verursachen. Es gibt keinen automatischen Neustart von `create` und keinen automatischen zweiten Upload.
 
@@ -15,7 +15,7 @@ Am Prompt `du>` kannst du direkt korrigieren. Wenn der Agent eine Kennung `draft
   --photo tmp/shirt.jpg --photo tmp/etikett.jpg
 ```
 
-`draft-ABC123` durch die ausgegebene Kennung ersetzen. Für die Wiederaufnahme zählen die im ursprünglichen `create` verwendeten Fotos. Es wird kein `create` ausgeführt. Das ist unabhängig von der optionalen SQLite-Konversation. Die Wiederaufnahme funktioniert nur nach einem vollständigen Rust-Bericht (auch mit offenen Feldern) und bestätigten Fotos. Kein Übernehmen älterer Sitzungen, abgebrochener Uploads oder fremder Formulare. Ein Browser-Reload, neu gerenderte Fotoelemente oder ein Bridge-Neustart können den Nachweis ungültig machen. Bei einer Sperre nach Absturz nicht blind die Sperrdatei entfernen.
+`draft-ABC123` durch die ausgegebene Kennung ersetzen. Für die Wiederaufnahme zählen die im ursprünglichen `create` verwendeten Fotos. Es wird kein `create` ausgeführt. Das ist unabhängig von der optionalen SQLite-Konversation. Eine vom Agenten gebundene Teilsitzung kann auch nach einem `create`-Fehler fortsetzbar sein. Erforderlich sind die gespeicherte Bindung, dieselbe Bridge und die bestätigten Fotoelemente. Unvollständige Uploads, fremde Formulare und geparkte Testtabs nicht übernehmen. Ein Browser-Reload, neu gerenderte Fotoelemente oder ein Bridge-Neustart können den Nachweis ungültig machen. Bei einer Sperre nach Absturz nicht blind die Sperrdatei entfernen.
 
 ## Einmaliger Testlauf ohne Terminal-Eingabe
 
@@ -28,7 +28,7 @@ Mit der [Firefox-Erweiterung für Testtabs](../firefox-tab-test/README.md) öffn
 
 `--once` startet genau einen neuen Entwurf, wartet einschließlich möglicher Korrekturrunden auf die Host-Prüfung und beendet sich ohne `du>`-Prompt. Der Agent startet nicht in einem belegten oder nicht bereiten Formular. Es gibt keinen Browser-Reset. Nur der Benutzer speichert oder veröffentlicht den Entwurf.
 
-Ein neuer Test bekommt automatisch eine eigene SQLite-Datei unter `tmp/draft-test-runs/` (mit `--db` überschreibbar). Das SQLite-Transkript kann Bilder enthalten. Nach dem Lauf enthält die Zeile `[Run]` JSON mit Status, Draft-ID und Pfaden zur SQLite-Datei und zur Performance-Zusammenfassung. Exit-Code `0` bedeutet vom Host bestätigt, `2` bedeutet manuell zu prüfen, `1` bedeutet Start- oder Laufzeitfehler. Ein Abbruch vor dem Agent-Start gibt nur die Fehlermeldung aus.
+Ein neuer Test bekommt automatisch eine eigene SQLite-Datei unter `tmp/draft-test-runs/` (mit `--db` überschreibbar). Das SQLite-Transkript kann Bilder enthalten. Nach dem Lauf enthält die Zeile `[Run]` JSON mit Status, Draft-ID und Pfaden zur SQLite-Datei und zur Performance-Zusammenfassung. Exit-Code `0` bedeutet vom Host bestätigt, `2` bedeutet manuell zu prüfen, `1` bedeutet Start- oder Laufzeitfehler. Bei `--new-tab` kann das abschließende Parken des Tabs auch nach einem bestätigten Formular noch fehlschlagen. Deshalb zusätzlich zu `[Run]` den Exit-Code beachten. Ein Abbruch vor dem Agent-Start gibt nur die Fehlermeldung aus.
 
 ## Berechtigungen
 
@@ -47,7 +47,7 @@ Keine allgemeine Shell, keine freien Dateizugriffe, kein Speichern oder Veröffe
 ## Daten und Kosten
 
 - Auch ohne Datenbank schreibt der Agent lokale Laufzeitdaten (siehe unten).
-- Ohne `--db` verbleibt die Unterhaltung im RAM. Mit `--db tmp/agent.sqlite` können Chat, Bilddaten und Tool-Ergebnisse lokal persistieren. Die DB gibt nach einem Neustart keine früheren Dateiberechtigungen zurück und setzt keine Browseraktionen automatisch fort.
+- Im interaktiven Betrieb ohne `--db` verbleibt die Unterhaltung im RAM. `--once` verwendet dagegen standardmäßig SQLite. Mit `--db tmp/agent.sqlite` können Chat, Bilddaten und Tool-Ergebnisse lokal persistieren. Die DB gibt nach einem Neustart keine früheren Dateiberechtigungen zurück und setzt keine Browseraktionen automatisch fort.
 - Pi-OAuth wird aus `~/.pi/agent/auth.json` gelesen und bei Bedarf aktualisiert. Nur der Rust-Workflow `create` erhält Jev-Zugangsdaten aus der Umgebung. `.env` wird in `vinted-draft/` gesucht.
 - Die Agent-Usage kommt aus dem Harness. Jev meldet separat Aufrufe, Laufzeit und verfügbare Ein-/Ausgabetokens. Für eine unverbindliche Kostenschätzung die eigenen Tarife in **Euro pro Million Tokens** als `JEV_INPUT_EUR_PER_MILLION` und `JEV_OUTPUT_EUR_PER_MILLION` in der Prozessumgebung setzen. Fehlende Usage wird nicht als kostenlos gerechnet.
 

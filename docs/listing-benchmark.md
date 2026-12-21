@@ -53,7 +53,7 @@ Die private Datei `tmp/form-snapshots/recorder-….json` enthält nach erfolgrei
 - `categories`: pro Ebene nur bisheriger Pfad, beobachtete Optionen und Aufnahmezeit. `path` enthält separat die vollständige Route.
 - `menus`: sichtbare Angebote für Material, Farbe, Größe, Zustand und Marke, sofern das Formular diese Menüs anbietet. Nach jedem Schließen per Escape wird die Struktur erneut erfasst (`after_close`). Neue unbekannte Eingaben werden erfasst, unbekannte Schaltflächen nicht ausprobiert.
 
-Nicht erfasst werden etwa Suchergebnisse nach Markeneingabe, nicht gerenderte Optionen oder Felder, die erst nach Wahl eines weiteren Attributs erscheinen. Eine Aufnahme ist eine Beobachtung, **kein Katalog und keine Konfiguration für künftige Entwürfe**. Die Bridge schreibt zusätzlich private Rohdaten nach `tmp/vinted-dom/`. Weder diese noch die vollständige Recorder-Datei an ein Modell senden.
+Nicht erfasst werden etwa Suchergebnisse nach Markeneingabe, nicht gerenderte Optionen oder Felder, die erst nach Wahl eines weiteren Attributs erscheinen. Eine Aufnahme ist eine Beobachtung, **kein Katalog und keine Konfiguration für künftige Entwürfe**. Nur bei `--debug-snapshots` schreibt die Bridge zusätzlich private Rohdaten nach `tmp/vinted-dom/`. Weder diese noch die vollständige Recorder-Datei an ein Modell senden.
 
 ### Fairer Vergleich mit Jev
 

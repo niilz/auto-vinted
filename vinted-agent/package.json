@@ -10,7 +10,8 @@
     "format:check": "prettier --check 'src/**/*.ts' '../vinted-bridge/*.js' '../scripts/*.mjs'",
     "typecheck": "tsc --noEmit",
     "test": "rm -rf dist && tsc && node --test dist/**/*.test.js",
-    "start": "node dist/cli.js"
+    "start": "node dist/cli.js",
+    "ui": "node dist/ui-server.js"
   },
   "dependencies": {
     "@earendil-works/chord": "^1.10.0",

@@ -125,7 +125,7 @@ fn jev(
             checked: false,
         })
         .collect();
-    let scan = vinted_draft::labels::scan_photos_for_all_labels(client, photos)?;
+    let scan = overview.scan_listing_labels(photos)?;
     let material = analyze_materials_with_scan(
         client,
         &scan,

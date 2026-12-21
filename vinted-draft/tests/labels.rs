@@ -428,7 +428,7 @@ fn bundled_scan_shares_one_call_per_photo_across_brand_size_and_materials() {
 
 #[test]
 fn bundled_scan_warns_on_uncertain_and_multiple_material_labels() {
-    use vinted_draft::labels::scan_photos_for_all_labels;
+    use vinted_draft::images::JevPhoto;
 
     let dir = temp_dir("labels-warnings-");
     let p1 = dir.path().join("p1.jpg");
@@ -460,7 +460,11 @@ fn bundled_scan_warns_on_uncertain_and_multiple_material_labels() {
         }
     });
 
-    let scan = scan_photos_for_all_labels(&client, &[p1, p2, p3.clone()]).unwrap();
+    let overview = JevPhoto::new(&client, &p1).unwrap();
+    // As with the four classifier roles, label detection must reuse the encoded
+    // first photo, not reopen its file. Other photos must still be read in order.
+    std::fs::remove_file(&p1).unwrap();
+    let scan = overview.scan_listing_labels(&[p1, p2, p3.clone()]).unwrap();
     handle.join().unwrap();
 
     assert_eq!(

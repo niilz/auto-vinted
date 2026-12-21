@@ -110,6 +110,22 @@ Sol hatte keine Cache-Zugriffe. Von den Jev-Anfragen entfielen 105 auf den gemei
 
 Konsequenz: Die Jev-Farbentscheidung und die Kategorieauswahl nicht allein wegen der Zahl der Anfragen ersetzen. Kategorie war nicht Gegenstand dieses Tests. Beim Material zuerst die Bildaufbereitung optimieren; beim Zustand zwischen Enthaltung und einer abweichenden, subjektiven Bewertung unterscheiden. Aus den zwölf Inseraten ergibt sich keine objektive Zustandsbewertung.
 
+### Kontrolllauf: vorbereitete Bilder und parallele Verarbeitung
+
+Für einen reinen Zeitvergleich die geprüften `inputs/` und `references.json` in einen neuen privaten `run-…`-Ordner kopieren, die Bilddateien byteweise vergleichen und nur `compare … jev --all` ausführen. Die alten Ergebnisse nicht mitkopieren. Die folgenden Werte stammen aus dem Debug-Build, mit unveränderten Fragen, Modell, Schwellen und Menülisten. Keine Browseraktionen. Der Lauf erfolgte ohne parallelen Sol-Test; das erste Experiment war zeitweise mit Sol überlappt. Eine Wiederholung pro Artikel ist keine statistische Absicherung.
+
+| Jev für dieselben 12 Artikel                              |    Vorher |   Nachher |
+| --------------------------------------------------------- | --------: | --------: |
+| Aufbereitung ganzer Fotos für Übersicht und Etikettenscan |       117 |       105 |
+| Modellanfragen                                            |       146 |       146 |
+| Summe der Anfragezeiten                                   |  60,511 s |  65,041 s |
+| Summe der Fallzeiten                                      | 254,150 s | 133,455 s |
+| Ø pro Artikel                                             |   21,18 s |   11,12 s |
+| Eingabetokens                                             |   709.634 |   709.472 |
+| Ausgabetokens                                             |    22.079 |    22.077 |
+
+Die erste Ansicht wird wiederverwendet, bis zu zwei weitere Fotos werden lokal vorbereitet. Jev erhält die Fotos weiterhin einzeln und in ursprünglicher Reihenfolge. Die 93 `image.process`-Ereignisse der Phase `label_prepare` summieren sich auf 160,555 s. Diese Zeit überlappt mit anderen Bildarbeiten und Anfragen; sie darf nicht zur Laufzeit addiert werden. 35 von 36 Feldwerten einschließlich Enthaltungen blieben gleich. Bei einem Artikel fiel die zweite Farbe weg. Die Abweichung ist kein Beleg für eine Qualitätsverbesserung durch Parallelisierung.
+
 ### Maße ohne Formularfeld
 
 Bei den sieben aufgezeichneten Pfaden erschienen direkt nach der Kategorieauswahl keine Maßfelder. Das ist keine dauerhafte Regel für Hosen, Jacken oder Schuhe. Nach weiteren Eingaben erneut das Formular prüfen. Fehlt dann ein passendes Feld, sind vom Verkäufer genannte oder zuverlässig gemessene Maße mit Messweise und Einheit in der Beschreibung sinnvoll, etwa „Flach gemessen ist der Bund 41 cm breit.“ Eine Etikettgröße ersetzt keine Messung. Ohne Maßstab oder bestätigte Angaben nichts ergänzen. Die historischen Fotos eignen sich nicht zur Überprüfung der Messgenauigkeit.

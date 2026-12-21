@@ -1,7 +1,7 @@
 use super::*;
 use std::cell::OnceCell;
 use vinted_draft::{
-    labels::{PhotoTagScan, analyze_brand_and_size_with_scan, scan_photos_for_all_labels},
+    labels::{PhotoTagScan, analyze_brand_and_size_with_scan},
     materials::analyze_materials_with_scan,
     session::{DraftSession, DraftState},
     workflow::{WorkflowBridge, check_empty_form},
@@ -18,6 +18,7 @@ struct JevLabelResolver<'a> {
     client: &'a typesafe::blocking::Client,
     photos: Vec<PathBuf>,
     scan_cache: &'a OnceCell<PhotoTagScan>,
+    overview: &'a JevCategoryChooser<'a>,
 }
 
 impl LabelResolver for JevLabelResolver<'_> {
@@ -26,7 +27,7 @@ impl LabelResolver for JevLabelResolver<'_> {
         brand_candidates: &[String],
         size_options: &[String],
     ) -> Result<vinted_draft::labels::BrandSizeReport, Error> {
-        let scan = get_or_scan_labels(self.scan_cache, self.client, &self.photos)?;
+        let scan = get_or_scan_labels(self.scan_cache, self.overview, &self.photos)?;
         analyze_brand_and_size_with_scan(
             self.client,
             scan,
@@ -39,13 +40,13 @@ impl LabelResolver for JevLabelResolver<'_> {
 
 fn get_or_scan_labels<'a>(
     cache: &'a OnceCell<PhotoTagScan>,
-    client: &typesafe::blocking::Client,
+    overview: &JevCategoryChooser<'_>,
     photos: &[PathBuf],
 ) -> Result<&'a PhotoTagScan, Error> {
     if let Some(existing) = cache.get() {
         return Ok(existing);
     }
-    let scanned = scan_photos_for_all_labels(client, photos)?;
+    let scanned = overview.scan_listing_labels(photos)?;
     Ok(cache.get_or_init(|| scanned))
 }
 
@@ -191,8 +192,10 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
         let mut cond_chooser = cat_chooser.clone();
         let mut pkg_chooser = cat_chooser.clone();
         let tag_scan_cache: OnceCell<PhotoTagScan> = OnceCell::new();
+        let overview = cat_chooser.clone();
         let mut label_resolver = JevLabelResolver {
             client: &jev_client,
+            overview: &overview,
             photos: parsed.request.photos.clone(),
             scan_cache: &tag_scan_cache,
         };
@@ -237,7 +240,7 @@ pub(super) fn run(args: args::Create) -> Result<(), Error> {
                 grid_export: Some(grid_export),
             },
             Some(|options: &[vinted_draft::materials::MaterialOption]| {
-                let scan = get_or_scan_labels(&tag_scan_cache, &jev_client, &photos_for_mat)?;
+                let scan = get_or_scan_labels(&tag_scan_cache, &overview, &photos_for_mat)?;
                 analyze_materials_with_scan(&jev_client, scan, options, &mat_cfg)
             }),
             &parsed.request,

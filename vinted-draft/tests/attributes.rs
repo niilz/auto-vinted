@@ -208,7 +208,13 @@ fn applies_brand_size_condition_and_colors_with_verification_and_leaves_omitted_
 }
 
 #[test]
-fn jev_color_chooser_picks_primary_color_in_one_call_for_solid_garment() {
+fn jev_only_asks_for_a_second_color_after_positive_listing_relevance() {
+    for (relevance, expected) in [(0.699, 1), (0.70, 2)] {
+        check_secondary_color(relevance, expected);
+    }
+}
+
+fn check_secondary_color(relevance: f64, expected: usize) {
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tmp");
     fs::create_dir_all(&base).unwrap();
     let dir = tempfile::Builder::new()
@@ -242,6 +248,9 @@ fn jev_color_chooser_picks_primary_color_in_one_call_for_solid_garment() {
         assert_eq!(q["fits"]["type"], "noul");
         assert_eq!(q["primary_color"]["type"], "choice");
         assert_eq!(q["has_secondary_color"]["type"], "noul");
+        let secondary = q["has_secondary_color"].to_string();
+        assert!(secondary.contains("worth listing") && secondary.contains("logos"));
+        assert!(q.get("secondary_color").is_none());
         let resp = json!({
             "model": "jev-1.14.0",
             "usage": {"input_tokens": 20, "output_tokens": 10},
@@ -253,13 +262,27 @@ fn jev_color_chooser_picks_primary_color_in_one_call_for_solid_garment() {
                     "probabilities": {"Khaki": 0.88, "Grün": 0.10, "Schwarz": 0.02},
                     "confidence": 0.88
                 },
-                "has_secondary_color": {"type": "noul", "noul": 0.08}
+                "has_secondary_color": {"type": "noul", "noul": relevance}
             }
         })
         .to_string();
         let header = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
-        req.respond(tiny_http::Response::from_string(resp).with_header(header))
+        req.respond(tiny_http::Response::from_string(resp).with_header(header.clone()))
             .unwrap();
+        if expected == 2 {
+            let mut req = server
+                .recv_timeout(Duration::from_secs(8))
+                .unwrap()
+                .unwrap();
+            calls_srv.fetch_add(1, Ordering::SeqCst);
+            let body: Value = serde_json::from_reader(req.as_reader()).unwrap();
+            assert_eq!(body["questions"]["secondary_color"]["type"], "choice");
+            let resp = json!({"model":"jev-1.14.0", "usage":{"input_tokens":20,"output_tokens":10},
+                "answers":{"secondary_color":{"type":"choice","choice":"Schwarz","confidence":0.91,
+                "probabilities":{"Schwarz":0.91,"Grün":0.09}}}});
+            req.respond(tiny_http::Response::from_string(resp.to_string()).with_header(header))
+                .unwrap();
+        }
     });
 
     let mut chooser = JevColorChooser::new(&client, &photo).unwrap();
@@ -284,9 +307,11 @@ fn jev_color_chooser_picks_primary_color_in_one_call_for_solid_garment() {
     let picks = chooser.choose_colors(&opts).unwrap();
     handle.join().unwrap();
 
-    // Solid garment -> exactly 1 HTTP request and 1 primary color.
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(picks.len(), 1);
+    assert_eq!(calls.load(Ordering::SeqCst), expected);
+    assert_eq!(picks.len(), expected);
+    if expected == 2 {
+        assert_eq!(picks[1].label, "Schwarz");
+    }
     assert_eq!(picks[0].target_id, "filter-grid-option-16");
     assert_eq!(picks[0].label, "Khaki");
 }

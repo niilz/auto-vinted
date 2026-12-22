@@ -10,6 +10,20 @@ fn fixture() -> Value {
 }
 
 #[test]
+fn jev_only_uses_separate_results_and_requires_explicit_cases() {
+    let args = ["--jev-only".into(), "case-04".into()];
+    let (variant, cases) = series(&args, "1234567890abcdef").unwrap();
+    assert_eq!(variant, "categories-jev-1234567890abcdef");
+    assert_eq!(cases, ["case-04"]);
+    assert!(series(&args[..1], "1234567890abcdef").is_err());
+    assert!(series(&["--jev-only".into(), "--all".into()], "1234567890abcdef").is_err());
+    assert_eq!(
+        series(&args[1..], "1234567890abcdef").unwrap().0,
+        "categories-1234567890abcdef"
+    );
+}
+
+#[test]
 fn merges_only_menu_data_and_rejects_conflicts() {
     let mut snap = fixture();
     let tree = menus(&[snap.clone(), snap.clone()]).unwrap();

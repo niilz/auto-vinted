@@ -14,16 +14,32 @@ use vinted_draft::{
 type Tree = BTreeMap<Vec<String>, Vec<CategoryOption>>;
 const TRIGGER: &str = "catalog-select-dropdown-input";
 
-pub(super) fn run(tmp: &Path, name: &str, cases: &[String]) -> Result<(), Error> {
+fn series<'a>(args: &'a [String], hash: &str) -> Result<(String, &'a [String]), Error> {
+    if let [flag, cases @ ..] = args
+        && flag == "--jev-only"
+    {
+        if cases.is_empty() || cases.iter().any(|id| !sol::numbered(id, "case-", "")) {
+            return Err("Für --jev-only einzelne Fallnummern angeben".into());
+        }
+        return Ok((format!("categories-jev-{hash}"), cases));
+    }
+    Ok((format!("categories-{hash}"), args))
+}
+
+pub(super) fn run(tmp: &Path, name: &str, args: &[String]) -> Result<(), Error> {
     let dir = sol::directory(&tmp.join("listing-benchmark"), name)?;
     let tree = menus(&comparison::snapshots(tmp)?)?;
     let digest = format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&tree.iter().collect::<Vec<_>>())?)
     );
-    let variant = format!("categories-{}", &digest[..16]);
+    let (variant, cases) = series(args, &digest[..16])?;
     eprintln!("Vergleich: {variant}");
-    let script = sol::script()?;
+    let script = if variant.starts_with("categories-jev-") {
+        None
+    } else {
+        Some(sol::script()?)
+    };
     // A slow connection is not an abstention. Allow time for one request,
     // without enabling SDK retries or changing the production deadline.
     let client = comparison::client(Some(std::time::Duration::from_secs(90)))?;
@@ -34,10 +50,13 @@ pub(super) fn run(tmp: &Path, name: &str, cases: &[String]) -> Result<(), Error>
             "{}",
             json!({"event":"benchmark.jev_result","result":jev,"handoff":doubt})
         );
+        let Some(script) = &script else {
+            return Ok(json!({"fields":{"jev":jev,"handoff":doubt},"usage":{"sol_requests":0}}));
+        };
         let images = sol::encode(&photos[..1])?;
         let mut ask = |parent: &[String], options: &[String]| {
             sol::invoke(
-                &script,
+                script,
                 &json!({"images":images,"category":{"parent":parent,"options":options}}),
             )
         };

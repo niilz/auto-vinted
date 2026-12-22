@@ -88,6 +88,12 @@ fn menu_comparison_strips_path_and_rejects_missing_or_changed_options() {
         other["menus"][0]["options"] = options;
         assert!(comparison::shared(&[snap.clone(), other]).is_err());
     }
+    let submenu = json!({"version":1,"kind":"category-menu","categories":[]});
+    assert_eq!(
+        comparison::shared(&[submenu.clone(), snap.clone()]).unwrap(),
+        comparison::shared(&[snap]).unwrap()
+    );
+    assert!(comparison::shared(&[submenu]).is_err());
     assert!(comparison::shared(&[]).is_err());
 }
 

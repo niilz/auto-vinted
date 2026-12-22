@@ -19,6 +19,10 @@ pub(super) fn shared(snapshots: &[Value]) -> Result<Value, Error> {
         if snap["version"] != 1 {
             return Err("Unbekannte Aufnahmeversion".into());
         }
+        // Probes stop before leaf selection and cannot expose attribute menus.
+        if snap["kind"] == "category-menu" {
+            continue;
+        }
         let menus = snap["menus"].as_array().ok_or("Menüs fehlen")?;
         let mut current = json!({});
         for (field, trigger) in [

@@ -164,6 +164,23 @@ Alle Varianten trafen die zweite Ebene in 12/12 Fällen. Jev bestätigte acht En
 
 **Messgrenzen:** Nach einer Verbindungsunterbrechung wurde für Fall 11 die bereits bestätigte Jev-Route aus dem ursprünglichen Protokoll rekonstruiert und nur der fehlende Sol-Teil ergänzt. Zwei fehlgeschlagene Jev-Aufrufe ohne Tokenwerte und der unterbrochene Sol-Teil ohne vollständige Nutzungsdaten sind nicht eingepreist. Die Zahlen beziehen sich nur auf verwertbare Antworten; Variantenpreise nicht addieren. Die letzten zwei Fälle liefen unter stark veränderten Verbindungsbedingungen. Nur für die ersten zehn Fälle betrugen die Summen A/B/C 13,138 / 72,086 / 27,806 s. Aus dieser kleinen Serie keine allgemeine Rangfolge ableiten.
 
+**Nachtest mit zehn Menüs (`e2e43a728ab638b7`).** Für die vier unvollständigen Suchen wurden nur die beiden fehlenden Untermenüs aufgezeichnet. `--submenu` öffnet in einem neuen Testtab ausschließlich Zweige, liest die sichtbaren Optionen und schließt das Menü ohne Endauswahl. Der Attributvergleich ignoriert diese Teilaufnahmen.
+
+```bash
+# Live, mit gekoppeltem Firefox; je Aufruf ein eigener Testtab.
+VINTED_RUN_ID="recorder-$(openssl rand -hex 16)" cargo run --locked --manifest-path vinted-draft/Cargo.toml --example form_recorder -- --submenu Herren Kleidung Jeans
+VINTED_RUN_ID="recorder-$(openssl rand -hex 16)" cargo run --locked --manifest-path vinted-draft/Cargo.toml --example form_recorder -- --submenu Herren Kleidung 'Jacken & Mäntel' Mäntel
+# Ohne Browser, aber mit kostenpflichtigen Jev-Anfragen; Variablen wie oben.
+"$bench" categories "$run" --jev-only case-01 case-03 case-04 case-09 2>>"$dir/jev-only.log"
+```
+
+`--jev-only` startet die Suche für explizite Fälle von vorn, da die alten Protokolle nicht die vollständige Rangfolge enthalten. Ergebnisse liegen separat in `categories-jev-<Menükennung>/`; sie gehören nicht in `category-report` für die drei vollständigen Varianten. 16 Jev-Anfragen, 73.868 Eingabetokens, 9,851 s summierte Anfragezeit, 0,003102456 USD, keine Sol-Anfragen.
+
+- **Jacken:** Jev bestätigte `Jacken` mit 86 bzw. 87 % Auswahlwahrscheinlichkeit. Nach Unsicherheit bei der Unterkategorie verglich die Rückwärtssuche acht Pfade **ohne** die bisherigen Jacken. Beide Male wählte sie `Mäntel → Parkas` statt der Referenz `Jacken → Daunenjacken`. Die 91 bzw. 90 % für Parkas gelten nur innerhalb der eingeschränkten Auswahl.
+- **Hosen:** Der Vergleich von zwölf Pfaden unter `Hosen` und `Jeans` blieb mit 56 bzw. 48 % unbestätigt. Trotz 100 % für `Kleidung` wollte die Suche anschließend `Taschen & Rucksäcke` öffnen. Dieser Zweig wurde nicht aufgenommen; beide Fälle bleiben `unrecorded`.
+
+Zusammen mit den acht unveränderten Jev-Ergebnissen der ersten Serie sind das sieben Treffer, drei Abweichungen und zwei offene Fälle. Das ist kein neuer vollständiger Vergleichslauf. Vor weiteren Aufnahmen die Rückwärtssuche prüfen: `Explorer::compare` schließt den verlassenen Zweig über `exclude` aus, auch wenn nur dessen Unterkategorie unsicher war.
+
 ### Maße ohne Formularfeld
 
 Bei den sieben aufgezeichneten Pfaden erschienen direkt nach der Kategorieauswahl keine Maßfelder. Das ist keine dauerhafte Regel für Hosen, Jacken oder Schuhe. Nach weiteren Eingaben erneut das Formular prüfen. Fehlt dann ein passendes Feld, sind vom Verkäufer genannte oder zuverlässig gemessene Maße mit Messweise und Einheit in der Beschreibung sinnvoll, etwa „Flach gemessen ist der Bund 41 cm breit.“ Eine Etikettgröße ersetzt keine Messung. Ohne Maßstab oder bestätigte Angaben nichts ergänzen. Die historischen Fotos eignen sich nicht zur Überprüfung der Messgenauigkeit.

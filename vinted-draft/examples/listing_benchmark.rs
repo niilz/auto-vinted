@@ -54,7 +54,7 @@ fn main() -> Result<(), Error> {
                 serde_json::to_string_pretty(&score(&refs, &predictions)?)?
             );
         }
-        _ => return Err("Erwartet: prepare | predict <run-Name> <case-NN ...|--all> | categories <run-Name> <case-NN ...|--all> | category-report <run-Name> | compare <run-Name> <jev|sol> <case-NN ...|--all> | report <run-Name> | score <Testordner> <Vorhersagen.json>".into()),
+        _ => return Err("Erwartet: prepare | predict <run-Name> <case-NN ...|--all> | categories <run-Name> <case-NN ...|--all> | categories <run-Name> --jev-only <case-NN ...> | category-report <run-Name> | compare <run-Name> <jev|sol> <case-NN ...|--all> | report <run-Name> | score <Testordner> <Vorhersagen.json>".into()),
     }
     Ok(())
 }

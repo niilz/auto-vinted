@@ -11,6 +11,10 @@ fn form(buttons: Value, fields: Value) -> DomSnapshot {
     .unwrap()
 }
 
+fn record(bridge: &mut dyn WorkflowBridge, path: &[String]) -> Result<Value, Error> {
+    capture(bridge, path, false)
+}
+
 fn initial() -> DomSnapshot {
     form(json!([{"data_testid":CATALOG}]), json!([]))
 }
@@ -91,6 +95,41 @@ fn records_only_the_observed_path_and_refetches_controls_after_escape() {
     assert_eq!(result["menus"][1]["options"], json!(["Blau"]));
     assert!(result.to_string().contains("category-future-input"));
     assert!(!result.to_string().contains("private"));
+}
+
+#[test]
+fn waits_for_empty_menus_without_repeating_clicks() {
+    let loading = menu(json!([]), json!([]));
+    let mut b = QueueBridge::new(vec![
+        initial(),
+        loading.clone(),
+        root(),
+        loading,
+        leaves(),
+        initial(),
+    ]);
+    capture(&mut b, &["Schuhe".into()], true).unwrap();
+    assert_eq!(b.clicks, [CATALOG, "catalog-12"]);
+}
+
+#[test]
+fn submenu_only_never_selects_a_leaf() {
+    let mut b = QueueBridge::new(vec![initial(), root(), leaves(), initial()]);
+    let snapshot = capture(&mut b, &["Schuhe".into()], true).unwrap();
+    assert_eq!(snapshot["kind"], "category-menu");
+    assert_eq!(snapshot["categories"][1]["parent"], json!(["Schuhe"]));
+    assert_eq!(snapshot["categories"][1]["options"][0]["label"], "Boots");
+    assert_eq!(
+        b.actions,
+        [
+            "click:catalog-select-dropdown-input",
+            "click:catalog-12",
+            "key:Escape"
+        ]
+    );
+    let mut b = QueueBridge::new(vec![initial(), root(), leaves()]);
+    assert!(capture(&mut b, &["Schuhe".into(), "Boots".into()], true).is_err());
+    assert!(!b.clicks.iter().any(|id| id == "catalog-34"));
 }
 
 #[test]

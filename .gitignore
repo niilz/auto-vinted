@@ -20,3 +20,5 @@ target/
 
 # Node / TypeScript
 node_modules/
+
+.DS_Store

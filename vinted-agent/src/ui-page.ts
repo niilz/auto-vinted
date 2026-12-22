@@ -871,20 +871,20 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
       </summary>
       <div class="guide-grid">
         <div class="guide-step">
-          <div class="guide-step-num">01 // VINTED-POPUP</div>
-          Klicke oben auf <strong>↗ Vinted-Popup</strong>, damit <code>vinted.de/items/new</code> als <strong>eigenes sichtbares Fenster</strong> neben Studio läuft (kein verdeckter Hintergrund-Tab!). Einmalig Userscript unter <code>/vinted-bridge.user.js</code> installieren &amp; koppeln.
+          <div class="guide-step-num">01 // FOTOS DROPPEN</div>
+          Ziehe deine Fotos direkt links in die Dropzone (oder <code>Ctrl+V</code>). <strong>Platz 01 muss die Übersicht mit aufgeklapptem Zollstock sein</strong> – Reihenfolge per Drag oder <code>#1</code> ändern.
         </div>
         <div class="guide-step">
-          <div class="guide-step-num">02 // FOTOS DROPPEN</div>
-          Ziehe deine Fotos direkt links in die Dropzone (oder <code>Ctrl+V</code>). <strong>Platz 01 muss die Übersicht mit aufgeklapptem Zollstock sein</strong> – Reihenfolge einfach per Drag oder <code>#1</code> ändern.
+          <div class="guide-step-num">02 // PREIS &amp; INFOS</div>
+          Optional Wunschpreis und Zusatzinfos (Marke, Mängel, Schnitt) eintragen. Tipp: Studio-Fenster auf die linke Bildschirmhälfte legen, dann siehst du Live-Output &amp; Popup nebeneinander.
         </div>
         <div class="guide-step">
-          <div class="guide-step-num">03 // START & CHAT</div>
-          Optional Wunschpreis und Zusatzinfos (Marke, Mängel, Schnitt) eintragen und <strong>Entwurf starten</strong> (<code>⌘/Ctrl+Enter</code>). Rückfragen oder Korrekturen unten rechts senden.
+          <div class="guide-step-num">03 // 1-KLICK START</div>
+          Klicke <strong>▶ Entwurf starten</strong>: Ist noch kein Vinted-Tab verbunden, öffnet Studio das <strong>Vinted-Popup automatisch im Vordergrund</strong>, wartet auf Violentmonkey und startet von selbst.
         </div>
         <div class="guide-step">
-          <div class="guide-step-num">04 // PRÜFEN & NÄCHSTER</div>
-          In Firefox alle Angaben (besonders <strong>GESCHÄTZT</strong>) prüfen und selbst speichern. Danach alten Tab schließen, neues <code>items/new</code> öffnen &amp; oben <strong>⟳ Neuer Artikel</strong> klicken.
+          <div class="guide-step-num">04 // SPEICHERN &amp; NÄCHSTER</div>
+          Im Vinted-Popup alle Angaben (besonders <strong>GESCHÄTZT</strong>) prüfen, selbst speichern und Popup schließen. Für den nächsten Artikel oben <strong>⟳ Neuer Artikel</strong> klicken.
         </div>
       </div>
     </details>
@@ -1049,6 +1049,8 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
       let photos = [];
       let uploadingCount = 0;
       let hasSession = false;
+      let waitingPopupCancel = null;
+      let latestTabState = "waiting";
       let uiState = null;
       let conversation = null;
       let overlayRev = 0;
@@ -1077,22 +1079,30 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
       }
 
       function isBusy() {
-        return uploadingCount > 0 || (uiState && (uiState.status === "running" || uiState.status === "correcting"));
+        return (
+          uploadingCount > 0 ||
+          Boolean(waitingPopupCancel) ||
+          (uiState && (uiState.status === "running" || uiState.status === "correcting"))
+        );
       }
 
       function syncControls() {
-        const locked = hasSession || uploadingCount > 0;
+        const waiting = Boolean(waitingPopupCancel);
+        const locked = hasSession || uploadingCount > 0 || waiting;
         dropzone.classList.toggle("disabled", locked);
-        priceInput.disabled = hasSession;
-        notesInput.disabled = hasSession;
+        priceInput.disabled = hasSession || waiting;
+        notesInput.disabled = hasSession || waiting;
         startBtn.disabled = locked || photos.length === 0;
         startBtn.textContent = uploadingCount > 0
           ? "PRÜFE FOTOS (" + uploadingCount + ")…"
-          : hasSession
-            ? "ENTWURF AKTIV"
-            : "▶ ENTWURF STARTEN (⌘↵)";
+          : waiting
+            ? "WARTE AUF VINTED-POPUP…"
+            : hasSession
+              ? "ENTWURF AKTIV"
+              : "▶ ENTWURF STARTEN (⌘↵)";
 
         const running = Boolean(
+          waiting ||
           (uiState && (uiState.status === "running" || uiState.status === "correcting")) ||
           (conversation && conversation.live && conversation.live.run)
         );
@@ -1262,6 +1272,17 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
                 : status === "failed"
                   ? "tag err"
                   : "tag";
+
+        document.title =
+          status === "verified"
+            ? "✅ FERTIG // AUTO-VINTED"
+            : status === "running" || status === "correcting"
+              ? "⏳ LÄUFT… // AUTO-VINTED"
+              : status === "review"
+                ? "⚠️ PRÜFEN // AUTO-VINTED"
+                : status === "failed"
+                  ? "❌ STOPP // AUTO-VINTED"
+                  : "AUTO-VINTED // STUDIO";
 
         draftPill.textContent = "DRAFT: " + ((uiState && uiState.draftId) || "—");
 
@@ -1594,6 +1615,7 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
           return;
         }
         if (tabConnection) {
+          latestTabState = tabConnection.state || "waiting";
           el("tabPill").title = tabConnection.detail || "";
           if (tabConnection.state === "connected") {
             tabDot.className = hasSession ? "dot run" : "dot ok";
@@ -1645,11 +1667,84 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
         }
       });
 
+      function openVintedPopupWindow() {
+        const availW = window.screen.availWidth || 1440;
+        const availH = window.screen.availHeight || 900;
+        const availLeft = window.screen.availLeft || 0;
+        const availTop = window.screen.availTop || 0;
+        const width = Math.max(760, Math.min(1080, Math.floor(availW * 0.54)));
+        const height = Math.max(720, availH - 40);
+        const left = availLeft + Math.max(0, availW - width - 16);
+        const top = availTop + 20;
+        const features = [
+          "popup=yes",
+          "width=" + width,
+          "height=" + height,
+          "left=" + left,
+          "top=" + top,
+          "noopener",
+          "noreferrer",
+        ].join(",");
+        window.open("https://www.vinted.de/items/new", "_blank", features);
+      }
+
+      function waitForPopupConnection(timeoutMs = 15000) {
+        return new Promise((resolve, reject) => {
+          const deadline = Date.now() + timeoutMs;
+          let timer = null;
+          const cleanup = () => {
+            if (timer) clearInterval(timer);
+            waitingPopupCancel = null;
+          };
+          waitingPopupCancel = () => {
+            cleanup();
+            reject(new Error("Start abgebrochen."));
+          };
+          syncControls();
+          timer = setInterval(async () => {
+            if (latestTabState === "connected") {
+              cleanup();
+              resolve();
+              return;
+            }
+            if (latestTabState === "auth_failed") {
+              cleanup();
+              reject(new Error("Violentmonkey-Schlüssel weicht ab (HTTP 403). Bitte im Vinted-Popup koppeln."));
+              return;
+            }
+            if (Date.now() > deadline) {
+              cleanup();
+              reject(new Error("Zeitlimit beim Warten auf Vinted-Popup (Userscript aktiv & gekoppelt?)."));
+              return;
+            }
+            try {
+              const st = await api("/api/status");
+              if (st.tabConnection) {
+                applyBridgeStatus(st.bridge, null, st.tabConnection);
+                if (st.tabConnection.state === "connected") {
+                  cleanup();
+                  resolve();
+                }
+              }
+            } catch {
+              /* Retry on next tick */
+            }
+          }, 350);
+        });
+      }
+
       async function startRun() {
-        if (hasSession || uploadingCount > 0 || photos.length === 0) return;
-        startBtn.disabled = true;
-        startBtn.textContent = "PRÜFE FORMULAR & STARTE…";
+        if (hasSession || uploadingCount > 0 || waitingPopupCancel || photos.length === 0) return;
         try {
+          if (latestTabState !== "connected") {
+            // Open the Vinted popup synchronously inside the user's click gesture
+            // so it stays in the foreground while Studio waits in the background!
+            openVintedPopupWindow();
+            notify("Vinted-Popup geöffnet – warte auf Userscript-Verbindung…");
+            await waitForPopupConnection();
+          }
+          startBtn.disabled = true;
+          startBtn.textContent = "PRÜFE FORMULAR & STARTE…";
           await api("/api/runs/start", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -1679,24 +1774,7 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
       });
 
       openPopupBtn.addEventListener("click", () => {
-        const availW = window.screen.availWidth || 1440;
-        const availH = window.screen.availHeight || 900;
-        const availLeft = window.screen.availLeft || 0;
-        const availTop = window.screen.availTop || 0;
-        const width = Math.max(760, Math.min(1080, Math.floor(availW * 0.54)));
-        const height = Math.max(720, availH - 40);
-        const left = availLeft + Math.max(0, availW - width - 16);
-        const top = availTop + 20;
-        const features = [
-          "popup=yes",
-          "width=" + width,
-          "height=" + height,
-          "left=" + left,
-          "top=" + top,
-          "noopener",
-          "noreferrer",
-        ].join(",");
-        window.open("https://www.vinted.de/items/new", "_blank", features);
+        openVintedPopupWindow();
         notify("Vinted-Popup geöffnet – bitte neben Studio sichtbar lassen.");
       });
 
@@ -1744,10 +1822,21 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
       });
 
       abortBtn.addEventListener("click", async () => {
+        if (waitingPopupCancel) {
+          waitingPopupCancel();
+          syncControls();
+          return;
+        }
         abortBtn.disabled = true;
         try {
-          await api("/api/runs/abort", { method: "POST" });
-          notify("Abbruch angefordert.");
+          const res = await api("/api/runs/abort", { method: "POST" });
+          hasSession = false;
+          latestTabState = "waiting";
+          if (Array.isArray(res.photos)) photos = res.photos;
+          renderPhotos();
+          renderStatusAndTelemetry();
+          syncControls();
+          notify("Lauf gestoppt & Bridge bereinigt. Fotos bleiben für Neustart bereit.");
         } catch (err) {
           notify(err.message, true);
         } finally {

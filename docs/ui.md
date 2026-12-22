@@ -12,10 +12,10 @@
    ```
 
 3. Die im Terminal ausgegebene URL `http://127.0.0.1:4720/?auth=<token>` in Firefox öffnen.
-4. Im Studio oben auf **„↗ Vinted-Popup“** klicken, um `https://www.vinted.de/items/new` in einem **eigenen sichtbaren Fenster** neben Studio zu öffnen (verhindert die Firefox-Timer-Drosselung verdeckter Hintergrund-Tabs; einmalige Userscript-Installation und Kopplung siehe [Firefox-Bridge](../vinted-bridge/README.md)).
-5. Fotos direkt per Drag & Drop (oder `Ctrl+V`) in die Dropzone ziehen (**Platz `01` = Übersicht mit aufgeklapptem Zollstock**), optional Wunschpreis und Zusatzinfos eintragen und **„▶ Entwurf starten“** klicken.
-6. Angaben und insbesondere `(geschätzt – bitte prüfen)`-Felder sowie das eingebettete **Mess-Kontrollbild** prüfen. Speichern und Veröffentlichen erfolgen weiterhin ausschließlich manuell in Firefox.
-7. Für den nächsten Artikel den alten Vinted-Tab schließen, ein neues `https://www.vinted.de/items/new` öffnen und oben rechts **„⟳ Neuer Artikel“** klicken (setzt Sitzung, Foto-Staging und interne Bridge automatisch zurück).
+4. Fotos direkt per Drag & Drop (oder `Ctrl+V`) in die Dropzone ziehen (**Platz `01` = Übersicht mit aufgeklapptem Zollstock**), optional Wunschpreis und Zusatzinfos eintragen und **„▶ Entwurf starten“** klicken.
+5. Ist noch kein Vinted-Fenster verbunden, öffnet **„▶ Entwurf starten“** `https://www.vinted.de/items/new` automatisch als **eigenes Popup-Fenster im Vordergrund**, wartet auf die Violentmonkey-Verbindung und startet den Lauf von selbst, ohne dass du nochmal ins Studio klicken musst (einmalige Userscript-Installation und Kopplung siehe [Firefox-Bridge](../vinted-bridge/README.md)).
+6. Angaben und insbesondere `(geschätzt – bitte prüfen)`-Felder sowie das eingebettete **Mess-Kontrollbild** prüfen. Speichern und Veröffentlichen erfolgen weiterhin ausschließlich manuell im Vinted-Popup.
+7. Ein Klick auf **„■ Stop“** beendet sofort laufende `vinted-draft`-Prozesse, gibt Locks frei und startet die interne Bridge neu, während deine gedroppten Fotos für einen direkten Neustart erhalten bleiben. Für den nächsten Artikel das alte Vinted-Popup schließen und oben rechts **„⟳ Neuer Artikel“** klicken.
 
 ## Datenhaltung & Sicherheit
 

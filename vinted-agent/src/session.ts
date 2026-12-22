@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -24,11 +25,13 @@ import { DraftTrace } from "./performance.js";
 import { assertProtocol, DraftBinding, pairing } from "./resume.js";
 import { Review } from "./review.js";
 import { isEmptyDraftSnapshot, type DomSnapshot } from "./snapshot.js";
+import { summarizeUsage } from "./usage.js";
 import { CorrectionBudget, validateForm } from "./validation.js";
 import {
+  childEnvironment,
   createVintedExtension,
-  defaultRunner,
   formatRunOutput,
+  formatStderrProgress,
   type VintedCliRunner,
 } from "./vinted-extension.js";
 
@@ -179,6 +182,122 @@ const TOOL_LABELS: Record<string, string> = {
   vinted_update_attributes: "Offene Pflichtfelder ergänzen…",
 };
 
+// Spawns `vinted-draft` subprocesses with identical security/output bounds as
+// `defaultRunner`, while tracking active child handles so `abort()` and `close()`
+// terminate any long-running `create` or `bridge-exec` process immediately.
+function createManagedRunner(opts: {
+  binaryPath: string;
+  onProgress?: (message: string) => void;
+  diagnostic?: (line: string) => void;
+  runId: string;
+  expectedPairing?: string;
+  limits?: { timeout: number; maxBytes: number };
+}): { runner: VintedCliRunner; killActiveChildren: () => void } {
+  const limits = opts.limits ?? { timeout: 300_000, maxBytes: 8 * 1024 * 1024 };
+  let pairedFile = opts.expectedPairing;
+  const activeChildren = new Set<ChildProcess>();
+
+  const killActiveChildren = () => {
+    for (const proc of activeChildren) {
+      if (proc.exitCode === null) {
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          /* Process already exited */
+        }
+      }
+    }
+    activeChildren.clear();
+  };
+
+  const runner: VintedCliRunner = (args, cwd) =>
+    new Promise((resolve, reject) => {
+      if (args[0] === "create" || args[0] === "bridge-exec") {
+        const current = pairing();
+        pairedFile ??= current;
+        if (pairedFile !== current) {
+          reject(new Error("Bridge gewechselt. Agent neu starten."));
+          return;
+        }
+      }
+      const child = spawn(opts.binaryPath, [...args], {
+        cwd,
+        env: {
+          ...childEnvironment(process.env, args[0] === "create"),
+          VINTED_RUN_ID: opts.runId,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      activeChildren.add(child);
+
+      let stoppedReason: string | undefined;
+      const stop = (reason: string) => {
+        stoppedReason = reason;
+        child.kill("SIGKILL");
+        reject(new Error(reason));
+      };
+      const timer = setTimeout(
+        () => stop("Zeitlimit überschritten. Formular bitte manuell prüfen."),
+        limits.timeout,
+      );
+      let remaining = limits.maxBytes;
+      function accept(chunk: string) {
+        remaining -= Buffer.byteLength(chunk);
+        if (remaining < 0) {
+          stop("Ausgabe zu groß");
+          return false;
+        }
+        return true;
+      }
+      let stdout = "";
+      let stderr = "";
+      let stderrBuf = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        if (accept(chunk)) stdout += chunk;
+      });
+      child.stderr.setEncoding("utf8").on("data", (text: string) => {
+        if (!accept(text)) return;
+        stderr += text;
+        if (opts.onProgress || opts.diagnostic) {
+          stderrBuf += text;
+          const lines = stderrBuf.split("\n");
+          stderrBuf = lines.pop() ?? "";
+          for (const line of lines) {
+            opts.diagnostic?.(line);
+            const msg = formatStderrProgress(line);
+            if (msg) opts.onProgress?.(msg);
+          }
+        }
+      });
+      child.on("error", () => {
+        clearTimeout(timer);
+        activeChildren.delete(child);
+        if (!stoppedReason) {
+          reject(new Error("Rust-CLI konnte nicht gestartet werden"));
+        }
+      });
+      child.on("close", (code, signal) => {
+        clearTimeout(timer);
+        activeChildren.delete(child);
+        if (stoppedReason) return;
+        if (stderrBuf) {
+          opts.diagnostic?.(stderrBuf);
+          const msg = formatStderrProgress(stderrBuf);
+          if (msg) opts.onProgress?.(msg);
+        }
+        const summary = summarizeUsage(stderr, process.env);
+        if (summary) opts.onProgress?.(summary);
+        resolve({
+          exitCode: code ?? (signal ? 137 : 1),
+          stdout,
+          stderr,
+        });
+      });
+    });
+
+  return { runner, killActiveChildren };
+}
+
 // ==============================================================================
 // Reusable `pi-durable` Vinted Session
 // ==============================================================================
@@ -223,6 +342,9 @@ export class VintedSession {
       { totalTokens?: number; cost?: { total?: number } }
     >,
     private readonly initialPrompt: string,
+    private readonly killChildren: () => void,
+    private readonly exitHook: () => void,
+    private readonly onLog?: (line: string) => void,
   ) {}
 
   static async open(options: VintedSessionOptions): Promise<VintedSession> {
@@ -255,6 +377,10 @@ export class VintedSession {
         )
       : new DraftBinding(draftsDir);
 
+    let killChildren = () => {};
+    const exitHook = () => killChildren();
+    process.on("exit", exitHook);
+
     try {
       const trace = new DraftTrace(() => binding.dir);
       let progressSink: ((line: string) => void) | undefined;
@@ -263,16 +389,20 @@ export class VintedSession {
         progressSink?.(line);
       };
 
-      const baseRunner =
-        options.runner ??
-        defaultRunner(
+      let baseRunner: VintedCliRunner;
+      if (options.runner) {
+        baseRunner = options.runner;
+      } else {
+        const managed = createManagedRunner({
           binaryPath,
-          emitProgress,
-          undefined,
-          binding.runId,
-          bridgePairing,
-          (line) => trace.diagnostic(line),
-        );
+          onProgress: emitProgress,
+          runId: binding.runId,
+          expectedPairing: bridgePairing,
+          diagnostic: (line) => trace.diagnostic(line),
+        });
+        baseRunner = managed.runner;
+        killChildren = managed.killActiveChildren;
+      }
       const runCli = trace.wrap(withBridgeUrl(baseRunner, options.bridgeUrl));
 
       // Verify browser protocol and form readiness before creating the model session.
@@ -357,6 +487,9 @@ export class VintedSession {
           notes: options.notes,
           resume: Boolean(options.resume),
         }),
+        killChildren,
+        exitHook,
+        options.onLog,
       );
 
       // Wire progress and overlay verification into `DraftUiDoc` once the
@@ -374,6 +507,8 @@ export class VintedSession {
       session.startLiveObserver(modelId);
       return session;
     } catch (err) {
+      process.off("exit", exitHook);
+      killChildren();
       binding.release();
       throw err;
     }
@@ -403,9 +538,16 @@ export class VintedSession {
     }
   }
 
-  private recordProgress(text: string, activeLabel?: string): void {
+  private recordProgress(
+    text: string,
+    activeLabel?: string,
+    alsoTerminal = false,
+  ): void {
     if (this.closed) return;
     const at = clock();
+    if (alsoTerminal) {
+      this.onLog?.(`[${at}] ${text}`);
+    }
     void this.updateUiDoc((doc) => {
       if (activeLabel !== undefined) doc.activeLabel = activeLabel;
       if (this.binding.dir) doc.draftId = path.basename(this.binding.dir);
@@ -456,8 +598,8 @@ export class VintedSession {
         if (genKey !== lastGenKey) {
           lastGenKey = genKey;
           this.trace.generation();
-          const label = `Agent plant nächsten Schritt (${modelId})…`;
-          this.recordProgress(label, label);
+          const label = `🤖 Agent plant nächsten Schritt (${modelId})…`;
+          this.recordProgress(label, label, true);
         }
       }
       for (const tool of live.tools ?? []) {
@@ -467,7 +609,7 @@ export class VintedSession {
         this.trace.tool(tool.callId, tool.name, tool.status);
         if (tool.status === "running") {
           const label = TOOL_LABELS[tool.name] ?? "Formular prüfen…";
-          this.recordProgress(label, label);
+          this.recordProgress(label, label, true);
         }
       }
     });
@@ -569,7 +711,7 @@ export class VintedSession {
 
           if (openFields.length > 0 && budget?.allow(openFields)) {
             this.trace.correction(openFields.length);
-            this.recordProgress(`Nachprüfung: ${verdict}`);
+            this.recordProgress(`🔄 Nachprüfung: ${verdict}`, undefined, true);
             return this.executeTurn(
               "Prüfe mit vinted_inspect erneut die aktuellen offenen Felder. Bearbeite nur noch lösbare Lücken. Keine bereits bestätigten Felder überschreiben, keine Uploads wiederholen, fehlende Nachweise nicht erfinden. Wenn keine sichere Änderung möglich ist, nenne die fehlenden Angaben.",
               budget,
@@ -623,6 +765,22 @@ export class VintedSession {
       doc.error = errorMsg;
     });
 
+    const draftLabel = this.binding.dir
+      ? path.basename(this.binding.dir)
+      : "kein-draft";
+    const icon =
+      status === "verified" ? "✅" : status === "review" ? "⚠️" : "❌";
+    const doneAt = clock();
+    this.onLog?.(
+      `[${doneAt}] ${icon} Lauf abgeschlossen (${status.toUpperCase()}) · ${draftLabel} · ${invocationUsage.tokens} Tokens ($${invocationUsage.cost_usd.toFixed(4)})`,
+    );
+    this.onLog?.(
+      `[${doneAt}] [Formularprüfung] ${errorMsg ? `${errorMsg} (${verdict})` : verdict}`,
+    );
+    if (reviewNotice) {
+      this.onLog?.(`[${doneAt}] ⚠️ ${reviewNotice}`);
+    }
+
     return status;
   }
 
@@ -637,6 +795,9 @@ export class VintedSession {
 
   async abort(context: Context = BACKGROUND_CONTEXT): Promise<void> {
     if (this.closed) return;
+    // Kill any in-flight `vinted-draft` CLI child first so `pi-durable`'s tool
+    // task settles immediately instead of waiting for the 5-minute CLI timeout.
+    this.killChildren();
     await this.root.abort(context);
   }
 
@@ -670,6 +831,8 @@ export class VintedSession {
   async close(context: Context = BACKGROUND_CONTEXT): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    process.off("exit", this.exitHook);
+    this.killChildren();
     try {
       await this.liveWatch.stop();
       await this.harness.close(context);

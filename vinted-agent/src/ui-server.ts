@@ -90,6 +90,17 @@ export async function startManagedBridge(opts: {
   let currentUrl: string | undefined;
   let stopping = false;
 
+  const forceKillOnExit = () => {
+    if (child && child.exitCode === null) {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* Child already exited */
+      }
+    }
+  };
+  process.on("exit", forceKillOnExit);
+
   const stopChild = async (): Promise<void> => {
     const proc = child;
     child = undefined;
@@ -195,6 +206,7 @@ export async function startManagedBridge(opts: {
     },
     stop: async () => {
       stopping = true;
+      process.off("exit", forceKillOnExit);
       await stopChild();
     },
   };
@@ -1530,12 +1542,46 @@ export async function startStudioServer(
         return;
       }
 
-      // --- Abort Active Generation ---
+      // --- Abort Active Run & Clean Up Bridge Lock (Keep Staged Photos) ---
       if (req.method === "POST" && pathname === "/api/runs/abort") {
+        await detachSessionWatches();
         if (activeSession) {
-          await activeSession.abort();
+          const toStop = activeSession;
+          activeSession = undefined;
+          await toStop.abort().catch(() => {});
+          await toStop.close().catch(() => {});
         }
-        sendJson(res, 200, { ok: true });
+        // Restart the internal Rust bridge so any queued command, `run` lock,
+        // or `tab` lock is completely cleared before the next start attempt.
+        await bridge.restart();
+        lastObservedTab = {
+          state: "waiting",
+          label: "KEIN TAB OFFEN",
+          detail:
+            "Lauf gestoppt & Bridge zurückgesetzt – bereit für einen neuen Start.",
+          atMs: 0,
+        };
+        if (latestUi) {
+          latestUi = {
+            ...latestUi,
+            status: "failed",
+            activeLabel: null,
+            error:
+              "Lauf manuell gestoppt – Verbindung bereinigt, Fotos bleiben für einen neuen Start bereit.",
+          };
+        }
+        if (latestConv) {
+          latestConv = {
+            ...latestConv,
+            live: { run: false, tools: [] },
+          };
+        }
+        broadcastState();
+        sendJson(res, 200, {
+          ok: true,
+          bridge: { online: bridge.isOnline() },
+          photos: publicPhotos(),
+        });
         return;
       }
 
@@ -1730,6 +1776,7 @@ async function runCli(): Promise<void> {
 
   process.once("SIGINT", () => void shutdown());
   process.once("SIGTERM", () => void shutdown());
+  process.once("SIGHUP", () => void shutdown());
 }
 
 if (

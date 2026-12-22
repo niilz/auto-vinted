@@ -320,6 +320,8 @@ test("Single-Port server enforces cookie/Host/Origin/CSRF guards while transpare
   assert.match(html, /id="usagePill"/);
   assert.match(html, /id="overlayContainer"/);
   assert.match(html, /id="openPopupBtn"/);
+  assert.match(html, /waitForPopupConnection/);
+  assert.match(html, /FERTIG \/\/ AUTO-VINTED/);
   assert.doesNotMatch(html, /renderInspector/);
 
   // 8. Passive Violentmonkey telemetry reports live Firefox tab connection state (204, 403, 409).
@@ -1125,4 +1127,166 @@ test("SSE timeline preserves generated title, description, and tool error detail
     failedCreate.resultSummary ?? "",
     /Formular und Verbindung prüfen/,
   );
+});
+
+test("POST /api/runs/abort stops active run, restarts bridge, preserves photos, and unblocks immediate restart", async (t) => {
+  const sandbox = makeTestTempDir("ui-abort-restart-");
+  const previousHome = process.env.HOME;
+  process.env.HOME = sandbox;
+  const fakeBridge = await startFakeInternalBridge();
+
+  const tokenDir = path.join(sandbox, ".local/state/auto-vinted");
+  fs.mkdirSync(tokenDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(tokenDir, "bridge.token"), "e".repeat(64), {
+    mode: 0o600,
+  });
+
+  const draftsDir = path.join(sandbox, "drafts");
+  fs.mkdirSync(draftsDir, { recursive: true, mode: 0o700 });
+  const stagingRoot = path.join(sandbox, "staging");
+
+  let createCalls = 0;
+  let releaseFirstCreate: (() => void) | undefined;
+  const firstCreateStarted = new Promise<void>((resolve) => {
+    releaseFirstCreate = resolve;
+  });
+  let unblockStuckCreate: (() => void) | undefined;
+
+  const runner: VintedCliRunner = async (args) => {
+    const sub = args[1] === "--url" ? [args[0], ...args.slice(3)] : [...args];
+    if (sub[0] === "bridge-exec" && sub[1] === "inspect") {
+      return {
+        exitCode: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          detail: "DOM ausgelesen (draft-v2)",
+          snapshot: {
+            url: "https://www.vinted.de/items/new",
+            fields: [],
+            buttons: [],
+            open_options: [],
+            overlays: [],
+          },
+          open_fields: [],
+        }),
+      };
+    }
+    if (sub[0] === "create") {
+      createCalls++;
+      if (createCalls === 1) {
+        releaseFirstCreate?.();
+        await new Promise<void>((resolve) => {
+          unblockStuckCreate = resolve;
+        });
+        return { exitCode: 1, stderr: "aborted", stdout: "" };
+      }
+      return { exitCode: 1, stderr: "Formular nicht leer", stdout: "" };
+    }
+    throw new Error(`Unexpected command: ${sub.join(" ")}`);
+  };
+
+  const models = createModels();
+  const faux = fauxProvider({
+    provider: "ui-abort",
+    models: [{ id: "m1", input: ["text"] }],
+  });
+  models.setProvider(faux.provider);
+  faux.setResponses([
+    fauxAssistantMessage(
+      [
+        fauxToolCall("vinted_create", {
+          photos: ["photo-1"],
+          title: "Jacke",
+          description: "Warm",
+          price: "30",
+        }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage([fauxText("Run 1 Ende")]),
+    fauxAssistantMessage([fauxText("Run 2 erfolgreich gestartet!")]),
+  ]);
+
+  const studio = await startStudioServer({
+    repoRoot,
+    host: "127.0.0.1",
+    port: 0,
+    stagingRoot,
+    draftsDir,
+    bridge: fakeBridge.bridge,
+    previewPhoto: async (file) => fs.readFileSync(file),
+    sessionDefaults: {
+      provider: "ui-abort",
+      modelId: "m1",
+      models,
+      runner,
+    },
+  });
+
+  t.after(async () => {
+    unblockStuckCreate?.();
+    process.env.HOME = previousHome;
+    await studio.close();
+    await fakeBridge.close();
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  });
+
+  const login = await rawRequest({
+    port: studio.port,
+    path: `/?auth=${studio.authToken}`,
+  });
+  const cookie = login.headers["set-cookie"]![0]!.split(";")[0]!;
+  const uiHeaders = { Cookie: cookie, "X-Vinted-UI": "1" };
+
+  await rawRequest({
+    port: studio.port,
+    method: "POST",
+    path: "/api/photos",
+    headers: { ...uiHeaders, "X-Photo-Name": "jacke.jpg" },
+    body: "IMG_JACKE",
+  });
+
+  const start1 = await rawRequest({
+    port: studio.port,
+    method: "POST",
+    path: "/api/runs/start",
+    headers: { ...uiHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify({ price: "30" }),
+  });
+  assert.equal(start1.status, 200);
+
+  await firstCreateStarted;
+  unblockStuckCreate?.();
+
+  // Clicking Stop aborts & closes the session, restarts the bridge, and keeps staged photos ready!
+  const abortRes = await rawRequest({
+    port: studio.port,
+    method: "POST",
+    path: "/api/runs/abort",
+    headers: uiHeaders,
+  });
+  assert.equal(abortRes.status, 200);
+  assert.equal(fakeBridge.restarts(), 1);
+
+  const afterStop = JSON.parse(
+    (
+      await rawRequest({
+        port: studio.port,
+        path: "/api/status",
+        headers: { Cookie: cookie },
+      })
+    ).body.toString("utf8"),
+  );
+  assert.equal(afterStop.hasSession, false);
+  assert.equal(afterStop.photos.length, 1);
+
+  // A second start immediately succeeds without 409 session conflict!
+  const start2 = await rawRequest({
+    port: studio.port,
+    method: "POST",
+    path: "/api/runs/start",
+    headers: { ...uiHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify({ price: "30" }),
+  });
+  assert.equal(start2.status, 200);
 });

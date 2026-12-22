@@ -338,6 +338,7 @@ test("VintedSession drives pi-durable DraftUiDoc, auto-correction, overlay guard
     fauxAssistantMessage([fauxText("Rückfrage beantwortet!")]),
   ]);
 
+  const terminalLogs: string[] = [];
   const session = await VintedSession.open({
     repoRoot,
     photos: [photo1],
@@ -351,6 +352,7 @@ test("VintedSession drives pi-durable DraftUiDoc, auto-correction, overlay guard
     modelId: "m1",
     models,
     runner,
+    onLog: (line) => terminalLogs.push(line),
   });
   t.after(() => session.close());
 
@@ -373,6 +375,24 @@ test("VintedSession drives pi-durable DraftUiDoc, auto-correction, overlay guard
   assert.match(ui.reviewNotice ?? "", /geschätzt – bitte prüfen/);
   assert.equal(ui.sources.Maße, "measured");
   assert.equal(ui.sources.Zustand, "estimated");
+  assert.ok(
+    terminalLogs.some((l) => l.includes("Agent plant nächsten Schritt")),
+    "Expected model planning lines in terminal onLog",
+  );
+  assert.ok(
+    terminalLogs.some((l) => l.includes("Nachprüfung:")),
+    "Expected correction notice in terminal onLog",
+  );
+  assert.ok(
+    terminalLogs.some(
+      (l) => l.includes("Lauf abgeschlossen") && l.includes("draft-test01"),
+    ),
+    "Expected completion summary in terminal onLog",
+  );
+  assert.ok(
+    terminalLogs.some((l) => l.includes("[Formularprüfung]")),
+    "Expected final verdict in terminal onLog",
+  );
 
   const overlay = session.overlayPath();
   assert.ok(overlay && fs.existsSync(overlay));
@@ -390,4 +410,110 @@ test("VintedSession drives pi-durable DraftUiDoc, auto-correction, overlay guard
   assert.equal(fs.existsSync(lockFile), true);
   await session.close();
   assert.equal(fs.existsSync(lockFile), false);
+});
+
+test("VintedSession.abort terminates active vinted-draft child processes immediately", async (t) => {
+  const sandbox = makeTestTempDir("session-abort-");
+  const previousHome = process.env.HOME;
+  process.env.HOME = sandbox;
+  t.after(() => {
+    process.env.HOME = previousHome;
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  });
+
+  const fakeTokenDir = path.join(sandbox, ".local/state/auto-vinted");
+  fs.mkdirSync(fakeTokenDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(fakeTokenDir, "bridge.token"), "d".repeat(64), {
+    mode: 0o600,
+  });
+
+  const draftsDir = path.join(sandbox, "drafts");
+  fs.mkdirSync(draftsDir, { recursive: true, mode: 0o700 });
+  const photo1 = path.join(sandbox, "shirt.jpg");
+  fs.writeFileSync(photo1, "jpeg", { mode: 0o600 });
+
+  const pidFile = path.join(sandbox, "create-child.pid");
+  const fakeBinary = path.join(sandbox, "fake-vinted-draft.mjs");
+  fs.writeFileSync(
+    fakeBinary,
+    `#!${process.execPath}
+import fs from "node:fs";
+const args = process.argv.slice(2);
+if (args[0] === "bridge-exec") {
+  process.stdout.write(JSON.stringify({
+    detail: "DOM ausgelesen (draft-v2)",
+    snapshot: { url: "https://www.vinted.de/items/new", fields: [], buttons: [], open_options: [], overlays: [] },
+    open_fields: []
+  }));
+  process.exit(0);
+}
+if (args[0] === "create") {
+  fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+  setInterval(() => {}, 1000);
+}
+`,
+    { mode: 0o700 },
+  );
+
+  const models = createModels();
+  const faux = fauxProvider({
+    provider: "abort-test",
+    models: [{ id: "m1", input: ["text"] }],
+  });
+  models.setProvider(faux.provider);
+  faux.setResponses([
+    fauxAssistantMessage(
+      [
+        fauxToolCall("vinted_create", {
+          photos: ["photo-1"],
+          title: "Shirt",
+          description: "Test",
+          price: "10",
+        }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage([fauxText("Abgebrochen")]),
+  ]);
+
+  const session = await VintedSession.open({
+    repoRoot,
+    photos: [photo1],
+    price: "10",
+    binaryPath: fakeBinary,
+    draftsDir,
+    workDir: draftsDir,
+    provider: "abort-test",
+    modelId: "m1",
+    models,
+  });
+  t.after(() => session.close());
+
+  const turnPromise = session.runInitialTurn();
+
+  // Wait for the child `create` process to start and record its PID.
+  const deadline = Date.now() + 5_000;
+  while (!fs.existsSync(pidFile)) {
+    if (Date.now() > deadline) throw new Error("Child process did not start");
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  const childPid = Number(fs.readFileSync(pidFile, "utf8").trim());
+  assert.ok(Number.isInteger(childPid) && childPid > 0);
+
+  const startedAbort = Date.now();
+  await session.abort();
+  await turnPromise;
+  assert.ok(
+    Date.now() - startedAbort < 2_500,
+    "abort() should kill child quickly",
+  );
+
+  // Verify the child process is completely gone (`ESRCH`).
+  let alive = true;
+  try {
+    process.kill(childPid, 0);
+  } catch {
+    alive = false;
+  }
+  assert.equal(alive, false, "Spawned vinted-draft child must be terminated");
 });

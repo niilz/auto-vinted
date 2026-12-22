@@ -30,7 +30,7 @@ Benötigt werden aktuelles stabiles Rust, Node.js 24 oder neuer, Firefox mit Vio
 
 ## Offene Arbeiten
 
-- **Modellvergleich:** Kategoriepfade unabhängig von der Attributauswahl testen. Zustand anhand sichtbarer Gebrauchsspuren bewerten und Enthaltungen getrennt zählen.
+- **Modellvergleich:** Im [Kategoriebenchmark](docs/listing-benchmark.md#kategoriebenchmark-jev-sol-und-frühe-übergabe) fehlen für vier Jev-Suchläufe die Untermenüs „Mäntel“ und „Jeans“. Nur diese Zweige nacherfassen und die offenen Suchläufe prüfen. Zustand anhand sichtbarer Gebrauchsspuren bewerten und Enthaltungen getrennt zählen.
 - **Maße:** Nach bestätigten Attributen erneut nach Maßfeldern suchen. Für fehlende Eingaben eine verlässliche Messung mit Maßstab unabhängig vom Formular ermöglichen. Bestätigte Werte mit Messweise und Einheit in die Beschreibung übernehmen, nicht aus Etikettgrößen ableiten.
 - **Qualitätssicherung:** Über die Aktivierung der CI-Vorlage und zusätzliche Lint-Regeln separat entscheiden. Es läuft derzeit keine GitHub-Actions-Pipeline aus diesem Repository.
 

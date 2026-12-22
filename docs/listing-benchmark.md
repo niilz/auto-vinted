@@ -128,6 +128,42 @@ Die erste Ansicht wird wiederverwendet, bis zu zwei weitere Fotos werden lokal v
 
 **Separater Farbtest danach:** Jev beurteilt in der ersten Anfrage, ob die zweite Farbe ein relevantes Suchmerkmal ist. Kleine Logos, Nähte, Schatten und leichte Farbnuancen zählen nicht. Erst ab 70 % und bei bestätigter Hauptfarbe folgt eine zweite Auswahl aus den restlichen Optionen, ebenfalls mit 70 % Mindestkonfidenz. In zwölf Übersichten gab es zwei Folgeanfragen; alle zwölf Ausgaben entsprachen dem vorigen Kontrolllauf (sechs exakt, drei abweichend, drei offen). Das zeigt keinen zusätzlichen Qualitätsgewinn in dieser kleinen Stichprobe.
 
+### Kategoriebenchmark: Jev, Sol und frühe Übergabe
+
+`categories` spielt die aufgezeichneten Menüs ohne Browser nach, sendet aber echte Anfragen an beide Anbieter. Nur mit freigegebenen Bildern starten. Pro Fall wird ausschließlich das erste Foto verwendet. Jev nutzt die normale lokale Bildaufbereitung, Sol das metadatenfreie Benchmark-JPEG. Die Hauptkategorie `Herren` ist bei allen drei Varianten vorgegeben und zählt nicht als Modelltreffer. Der Test misst keine Erkennung der Zielgruppe.
+
+```bash
+# Nach dem Build aus dem Abschnitt „Menüvergleich“; frischer, vorbereiteter Testordner.
+umask 077
+run=run-XXXXXX
+dir="tmp/listing-benchmark/$run"
+bench=vinted-draft/target/debug/examples/listing_benchmark
+"$bench" categories "$run" case-01 case-04 case-05 2>>"$dir/categories.log"
+# Erst nach Prüfung des Piloten fortsetzen.
+"$bench" categories "$run" --all 2>>"$dir/categories.log"
+"$bench" category-report "$run" <"$dir/categories.log" >"$dir/category-report.json"
+```
+
+Die sieben Aufnahmen ergeben acht Menüs einschließlich des Startmenüs. Aus `categories` werden ausschließlich Elternpfade und sichtbare Optionen zusammengeführt. Bei abweichenden Optionen für denselben Pfad bricht der Test vor dem Modellstart ab. Kein Modell erhält `references.json`, den Zielpfad, andere Fotos oder die Information, welche Zweige weiter aufgezeichnet wurden. Erst `category-report` liest die Referenzen. Die Menükennung ist kein Hash der Bilder oder Modellfragen. Bei Änderungen einen neuen Testordner verwenden.
+
+- **A – Jev:** `select_category_tree` läuft gegen eine simulierte `WorkflowBridge` mit den produktiven Schwellen, gezielter Pfadprüfung, Lookahead und Rücksprung, ohne Kategoriecache. Ein nicht aufgezeichnetes Untermenü stoppt den Versuch als `unrecorded`, auch wenn es lediglich zur Erkundung benötigt wurde. Das ist weder eine Modell-Enthaltung noch eine falsche Auswahl. Kein fehlender Zweig wird stillschweigend entfernt.
+- **B – Sol:** Pro Ebene eine neue Anfrage mit bisherigem Pfad, Foto und erlaubten Bezeichnungen. Leere Antwort als explizite Enthaltung zulässig. Sol meldet subjektive Sicherheit, keine mit Jev vergleichbare kalibrierte Wahrscheinlichkeit.
+- **C – frühe Übergabe:** Bis einschließlich der ersten nicht bestätigten Jev-Menüentscheidung wie A. Dann übernimmt Sol ab diesem Menü, **vor** Jevs gezielter Nachprüfung und weiterer Suche. Das ist nicht der heutige Produktionsfallback. Gleiche Sol-Fragen werden innerhalb des Artikels nur einmal gestellt, für den Vergleich aber jeder nutzenden Variante zugerechnet. `hybrid` ist daher keine dritte, unabhängig gelaufene Messung.
+
+`prefix` zählt je Tiefe alle Artikel, deren Referenz mindestens so tief ist. Gezählt wird nur ein bis dahin vollständig passender Pfad. Bei einer fehlenden Probe bleibt der zuletzt bestätigte Pfad erhalten. Jev-Konfidenzen stehen in den `category.decision`-Zeilen, Sol-Selbsteinschätzungen bei den einzelnen `calls`. Die Laufzeiten sind Summen der Modellanfragen ohne lokale Bildarbeit, Browser und Prozessstart. `pending` nach Abbruch nicht löschen oder blind erneut starten. Für den Kategoriebenchmark ist das Jev-Zeitlimit nach Verbindungsproblemen auf 90 Sekunden erhöht, ohne automatische Wiederholungen oder Änderung der Produktionswerte.
+
+**Erste Serie:** zwölf Artikel, Menükennung `080d34aacc12a6a5`. Ein Lauf je Fall, Preisannahmen wie beim Menüvergleich.
+
+| Variante       | Exakt | Anders | Nicht aufgezeichnet | Anfragen Jev / Sol | Summe Modellzeit |      USD |
+| -------------- | ----: | -----: | ------------------: | -----------------: | ---------------: | -------: |
+| Jev            |     7 |      1 |                   4 |             33 / 0 |         61,572 s | 0,006724 |
+| Sol            |     8 |      4 |                   0 |             0 / 35 |        184,840 s | 0,174312 |
+| Frühe Übergabe |     7 |      5 |                   0 |             33 / 6 |         76,240 s | 0,034440 |
+
+Alle Varianten trafen die zweite Ebene in 12/12 Fällen. Jev bestätigte acht Endkategorien, sieben davon entsprachen dem Inserat. Die vier offenen Suchläufe benötigen als nächste Probe je zweimal `Mäntel` bzw. `Jeans`. Sol wählte für die beiden als Daunenjacken inserierten Artikel `Steppjacken` und für beide Hosen mit enger Passform `Chinos`. Die Bezeichnungen sind nicht zwingend sachlich falsch. Ein weiterer Unterschied: Jev entschied mit 72 % Auswahlwahrscheinlichkeit für `Bootsschuhe, Loafer & Mokassins` statt `Elegante Schuhe`. Hier entsprach Sol der Referenz, die frühe Übergabe wurde aber nicht ausgelöst.
+
+**Messgrenzen:** Nach einer Verbindungsunterbrechung wurde für Fall 11 die bereits bestätigte Jev-Route aus dem ursprünglichen Protokoll rekonstruiert und nur der fehlende Sol-Teil ergänzt. Zwei fehlgeschlagene Jev-Aufrufe ohne Tokenwerte und der unterbrochene Sol-Teil ohne vollständige Nutzungsdaten sind nicht eingepreist. Die Zahlen beziehen sich nur auf verwertbare Antworten; Variantenpreise nicht addieren. Die letzten zwei Fälle liefen unter stark veränderten Verbindungsbedingungen. Nur für die ersten zehn Fälle betrugen die Summen A/B/C 13,138 / 72,086 / 27,806 s. Aus dieser kleinen Serie keine allgemeine Rangfolge ableiten.
+
 ### Maße ohne Formularfeld
 
 Bei den sieben aufgezeichneten Pfaden erschienen direkt nach der Kategorieauswahl keine Maßfelder. Das ist keine dauerhafte Regel für Hosen, Jacken oder Schuhe. Nach weiteren Eingaben erneut das Formular prüfen. Fehlt dann ein passendes Feld, sind vom Verkäufer genannte oder zuverlässig gemessene Maße mit Messweise und Einheit in der Beschreibung sinnvoll, etwa „Flach gemessen ist der Bund 41 cm breit.“ Eine Etikettgröße ersetzt keine Messung. Ohne Maßstab oder bestätigte Angaben nichts ergänzen. Die historischen Fotos eignen sich nicht zur Überprüfung der Messgenauigkeit.

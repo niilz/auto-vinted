@@ -59,6 +59,22 @@ pub(super) fn compare(
     cases: &[String],
 ) -> Result<(), Error> {
     let dir = sol::directory(&tmp.join("listing-benchmark"), name)?;
+    let menus = shared(&snapshots(tmp)?)?;
+    // Never mix predictions made against different sets of options on resume.
+    let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&menus)?));
+    let variant = format!("{provider}-menu-{}", &hash[..16]);
+    eprintln!("Vergleich: {variant}");
+    match provider {
+        "sol" => sol::adapter(&dir, cases, &variant, Some(&menus)),
+        "jev" => {
+            let client = client(None)?;
+            sol::run_cases(&dir, cases, &variant, |photos| jev(&client, photos, &menus))
+        }
+        _ => Err("Erwartet: jev oder sol".into()),
+    }
+}
+
+pub(super) fn snapshots(tmp: &Path) -> Result<Vec<Value>, Error> {
     let mut snapshots = Vec::new();
     let root = tmp.join("form-snapshots");
     if !root.symlink_metadata()?.is_dir() {
@@ -73,26 +89,24 @@ pub(super) fn compare(
             snapshots.push(serde_json::from_slice(&fs::read(entry.path())?)?);
         }
     }
-    let menus = shared(&snapshots)?;
-    // Never mix predictions made against different sets of options on resume.
-    let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&menus)?));
-    let variant = format!("{provider}-menu-{}", &hash[..16]);
-    eprintln!("Vergleich: {variant}");
-    match provider {
-        "sol" => sol::adapter(&dir, cases, &variant, Some(&menus)),
-        "jev" => {
-            let key = Env::load_local()
-                .first_non_empty(&["TYPESAFE_API_KEY", "JEV_API_KEY"])
-                .ok_or("Jev-Zugang fehlt")?;
-            let client = typesafe::Client::builder()
-                .api_key(key)
-                .base_url("https://api.typesafe.ai")
-                .build_blocking()
-                .map_err(|_| "Jev-Client nicht verfügbar")?;
-            sol::run_cases(&dir, cases, &variant, |photos| jev(&client, photos, &menus))
-        }
-        _ => Err("Erwartet: jev oder sol".into()),
+    Ok(snapshots)
+}
+
+pub(super) fn client(
+    timeout: Option<std::time::Duration>,
+) -> Result<typesafe::blocking::Client, Error> {
+    let key = Env::load_local()
+        .first_non_empty(&["TYPESAFE_API_KEY", "JEV_API_KEY"])
+        .ok_or("Jev-Zugang fehlt")?;
+    let mut builder = typesafe::Client::builder()
+        .api_key(key)
+        .base_url("https://api.typesafe.ai");
+    if let Some(timeout) = timeout {
+        builder = builder.timeout(timeout);
     }
+    builder
+        .build_blocking()
+        .map_err(|_| "Jev-Client nicht verfügbar".into())
 }
 
 fn jev(

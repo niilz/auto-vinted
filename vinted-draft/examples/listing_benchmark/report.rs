@@ -95,10 +95,35 @@ fn total(rows: &[Value], key: &str) -> Result<u64, Error> {
         .sum::<Option<u64>>()
         .ok_or_else(|| format!("Nutzungsdaten fehlen: {key}").into())
 }
-fn usage(rows: &[Value], input: &str, output: &str) -> Result<Value, Error> {
+pub(super) fn usage(rows: &[Value], input: &str, output: &str) -> Result<Value, Error> {
     Ok(
         json!({"requests":rows.len(),"elapsed_ms":total(rows,"elapsed_ms")?,"input":total(rows,input)?,"output":total(rows,output)?}),
     )
+}
+
+pub(super) fn pi_usage(calls: &[Value]) -> Result<Value, Error> {
+    let mut pi = usage(calls, "input", "output")?;
+    for key in ["cache_read", "cache_write", "tokens"] {
+        pi[key] = json!(total(calls, key)?);
+    }
+    pi["cost_usd"] = json!(
+        calls
+            .iter()
+            .map(|r| r["cost_usd"].as_f64())
+            .sum::<Option<f64>>()
+            .ok_or("Sol-Preis fehlt")?
+    );
+    Ok(pi)
+}
+
+pub(super) fn price_jev(usage: &mut Value) -> Result<(), Error> {
+    // Jev 1.14 standard tariff (USD per billion input tokens); output is free.
+    if MODEL != "jev-1.14.0" {
+        return Err("Jev-Preis prüfen".into());
+    }
+    usage["cost_usd"] =
+        json!(usage["input"].as_f64().ok_or("Jev-Eingabe fehlt")? * 42.0 / 1_000_000_000.0);
+    Ok(())
 }
 
 pub(super) fn summarize(root: &Path, name: &str, log: &str) -> Result<Value, Error> {
@@ -116,12 +141,7 @@ pub(super) fn summarize(root: &Path, name: &str, log: &str) -> Result<Value, Err
         expected[case] = json!(sol::inputs(&dir.join("inputs").join(case))?.len());
     }
     let (id, mut jev) = requests(log, &expected)?;
-    // Jev 1.14 standard tariff (USD per billion input tokens); output is free.
-    if MODEL != "jev-1.14.0" {
-        return Err("Jev-Preis prüfen".into());
-    }
-    jev["cost_usd"] =
-        json!(jev["input"].as_f64().ok_or("Jev-Eingabe fehlt")? * 42.0 / 1_000_000_000.0);
+    price_jev(&mut jev)?;
     let mut report = json!({"menu":id,"cases":cases.len()});
     for (provider, model) in [("jev", MODEL), ("sol", "gpt-6.2-sol")] {
         let out = dir.join(format!("{provider}-menu-{id}"));
@@ -147,18 +167,7 @@ pub(super) fn summarize(root: &Path, name: &str, log: &str) -> Result<Value, Err
             jev.take()
         } else {
             let calls: Vec<_> = rows.iter().map(|row| row["usage"].clone()).collect();
-            let mut pi = usage(&calls, "input", "output")?;
-            for key in ["cache_read", "cache_write", "tokens"] {
-                pi[key] = json!(total(&calls, key)?);
-            }
-            pi["cost_usd"] = json!(
-                calls
-                    .iter()
-                    .map(|r| r["cost_usd"].as_f64())
-                    .sum::<Option<f64>>()
-                    .ok_or("Sol-Preis fehlt")?
-            );
-            pi
+            pi_usage(&calls)?
         };
         report[provider] = json!({"model":model,"fields":scores,"usage":metrics,"wall_ms":total(&rows,"wall_ms")?});
     }

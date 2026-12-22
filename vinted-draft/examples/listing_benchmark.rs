@@ -29,8 +29,17 @@ fn main() -> Result<(), Error> {
         [cmd, name, cases @ ..] if cmd == "predict" => {
             sol::predict(&tmp.join("listing-benchmark"), name, cases)?;
         }
+        [cmd, name, cases @ ..] if cmd == "categories" => {
+            category::run(&tmp,name,cases)?;
+        }
         [cmd, name, provider, cases @ ..] if cmd == "compare" => {
             comparison::compare(&tmp, name, provider, cases)?;
+        }
+        [cmd, name] if cmd == "category-report" => {
+            let log = io::read_to_string(io::stdin().lock())?;
+            let dir = sol::directory(&tmp.join("listing-benchmark"), name)?;
+            let result = category_report::load(&dir, &log)?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
         }
         [cmd, name] if cmd == "report" => {
             let log = io::read_to_string(io::stdin().lock())?;
@@ -45,7 +54,7 @@ fn main() -> Result<(), Error> {
                 serde_json::to_string_pretty(&score(&refs, &predictions)?)?
             );
         }
-        _ => return Err("Erwartet: prepare | predict <run-Name> <case-NN ...|--all> | compare <run-Name> <jev|sol> <case-NN ...|--all> | report <run-Name> | score <Testordner> <Vorhersagen.json>".into()),
+        _ => return Err("Erwartet: prepare | predict <run-Name> <case-NN ...|--all> | categories <run-Name> <case-NN ...|--all> | category-report <run-Name> | compare <run-Name> <jev|sol> <case-NN ...|--all> | report <run-Name> | score <Testordner> <Vorhersagen.json>".into()),
     }
     Ok(())
 }
@@ -220,6 +229,10 @@ fn score(refs: &Value, predictions: &Value) -> Result<Value, Error> {
     Ok(report)
 }
 
+#[path = "listing_benchmark/category.rs"]
+mod category;
+#[path = "listing_benchmark/category_report.rs"]
+mod category_report;
 #[path = "listing_benchmark/comparison.rs"]
 mod comparison;
 #[path = "listing_benchmark/report.rs"]

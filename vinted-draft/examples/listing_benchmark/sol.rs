@@ -31,31 +31,40 @@ pub(super) fn adapter(
     variant: &str,
     menus: Option<&Value>,
 ) -> Result<(), Error> {
+    let script = script()?;
+    run_cases(dir, cases, variant, |paths| {
+        let images = encode(paths)?;
+        let input = match menus {
+            Some(menus) => json!({"images": images, "menus":menus}),
+            None => json!(images),
+        };
+        invoke(&script, &input)
+    })
+}
+
+pub(super) fn script() -> Result<PathBuf, Error> {
     let script =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../vinted-agent/dist/benchmark-sol.js");
     if !script.is_file() {
         return Err("Zuerst npm --prefix vinted-agent run build ausführen".into());
     }
-    run_cases(dir, cases, variant, |paths| {
-        let images = encode(paths)?;
-        let mut child = Command::new("node")
-            .arg(&script)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let stdin = child.stdin.take().ok_or("stdin fehlt")?;
-        let sent = if let Some(menus) = menus {
-            serde_json::to_writer(stdin, &json!({"images":images, "menus":menus}))
-        } else {
-            serde_json::to_writer(stdin, &images)
-        };
-        let output = child.wait_with_output()?;
-        sent?;
-        if !output.status.success() {
-            return Err("Sol-Adapter fehlgeschlagen. Keine automatische Wiederholung.".into());
-        }
-        Ok(serde_json::from_slice(&output.stdout)?)
-    })
+    Ok(script)
+}
+
+pub(super) fn invoke(script: &Path, input: &Value) -> Result<Value, Error> {
+    let mut child = Command::new("node")
+        .arg(script)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let stdin = child.stdin.take().ok_or("stdin fehlt")?;
+    let sent = serde_json::to_writer(stdin, input);
+    let output = child.wait_with_output()?;
+    sent?;
+    if !output.status.success() {
+        return Err("Sol-Adapter fehlgeschlagen. Keine automatische Wiederholung.".into());
+    }
+    Ok(serde_json::from_slice(&output.stdout)?)
 }
 
 pub(super) fn numbered(name: &str, prefix: &str, suffix: &str) -> bool {
@@ -86,7 +95,7 @@ pub(super) fn inputs(path: &Path) -> Result<Vec<PathBuf>, Error> {
     Ok(photos)
 }
 
-fn encode(photos: &[PathBuf]) -> Result<Vec<String>, Error> {
+pub(super) fn encode(photos: &[PathBuf]) -> Result<Vec<String>, Error> {
     photos
         .iter()
         .map(|file| Ok(STANDARD.encode(fs::read(file)?)))

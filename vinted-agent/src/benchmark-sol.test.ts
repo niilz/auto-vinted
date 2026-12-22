@@ -1,6 +1,41 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { photoRequest, prediction } from "./benchmark-sol.js";
+import {
+  photoRequest,
+  prediction,
+  categoryRequest,
+  categoryPrediction,
+} from "./benchmark-sol.js";
+
+test("category decision sees only this menu, accepts abstention and rejects unlisted or malformed answers", () => {
+  const menu = {
+    parent: ["Damen"],
+    options: ["Schuhe", "Kleidung"],
+    reference: "secret",
+  };
+  const request = categoryRequest(["image"], menu);
+  const shown = JSON.stringify(request);
+  assert.match(shown, /Damen/);
+  assert.match(shown, /Schuhe/);
+  assert.doesNotMatch(shown, /secret|Material|Zustand/);
+  const answer = (label: string, confidence: number) =>
+    categoryPrediction(
+      [
+        {
+          type: "toolCall",
+          name: "choose_category",
+          id: "call",
+          arguments: { label, confidence },
+        },
+      ],
+      menu.options,
+    );
+  assert.deepEqual(answer("Schuhe", 0.8), { label: "Schuhe", confidence: 0.8 });
+  assert.equal(answer("", 0).label, "");
+  assert.throws(() => answer("Jacke", 0.8));
+  assert.throws(() => answer("Schuhe", 1.1));
+  assert.throws(() => categoryRequest(["a", "b"], menu));
+});
 
 test("Sol benchmark creates a clean, photo-only context per case", () => {
   const first = photoRequest(["jpegOne", "jpegTwo"]);

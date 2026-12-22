@@ -840,8 +840,17 @@ export function createVintedExtension(
           formatRunOutput(await run(cliArgs, vintedDraftDir)),
         );
       }
+      // Confirm applied fields before a separate package command can fail.
+      const applied = results.attributes as
+        { brand?: string; size?: string; condition?: string } | undefined;
+      binding?.confirm([
+        ...(applied?.brand ? ["Marke"] : []),
+        ...(applied?.size ? ["Größe"] : []),
+        ...(applied?.condition ? ["Zustand"] : []),
+      ]);
+      review.record(args, results);
       if (args.package_size) {
-        results.package_size = JSON.parse(
+        const report = JSON.parse(
           formatRunOutput(
             await run(
               ["bridge-exec", "package-size", args.package_size],
@@ -849,17 +858,19 @@ export function createVintedExtension(
             ),
           ),
         );
+        results.package_size = report.package_size;
+        if (report.package_size_error === "unavailable") {
+          results.package_size_error =
+            "Diese Paketgröße ist im aktuellen Formular nicht verfügbar.";
+          results.available_package_sizes = report.available_package_sizes;
+        } else if (
+          typeof report.package_size === "string" &&
+          report.package_size
+        ) {
+          binding?.confirm(["Paketgröße"]);
+          review.record(args, { package_size: report.package_size });
+        }
       }
-
-      const applied = results.attributes as
-        { brand?: string; size?: string; condition?: string } | undefined;
-      binding?.confirm([
-        ...(results.package_size ? ["Paketgröße"] : []),
-        ...(applied?.brand ? ["Marke"] : []),
-        ...(applied?.size ? ["Größe"] : []),
-        ...(applied?.condition ? ["Zustand"] : []),
-      ]);
-      review.record(args, results);
       api.output(
         JSON.stringify(
           { ...results, field_sources: Object.fromEntries(review.sources) },

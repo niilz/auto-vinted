@@ -9,7 +9,7 @@
 //! that candidate set.
 
 use crate::analysis::MODEL;
-use crate::images::{crop_label_jpeg, prepare_upload_jpeg};
+use crate::images::{JevPhoto, crop_label_jpeg, prepare_upload_jpeg};
 use crate::usage::SendOnce;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -20,6 +20,9 @@ use std::{
 use typesafe::{BoxQuestion, Choice, Image, Noul, Questions, blocking::Client, json};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
+
+#[cfg(test)]
+mod pipeline_tests;
 
 const SCHEMA_VERSION: u8 = 1;
 const CONFIRMED_THRESHOLD: f64 = 0.7;
@@ -76,19 +79,73 @@ pub fn scan_photos_for_all_labels(
     client: &Client,
     photos: &[PathBuf],
 ) -> Result<PhotoTagScan, Error> {
-    scan_photos_internal(client, photos, true)
+    scan_photos_internal(client, photos, true, None)
+}
+
+impl JevPhoto<'_> {
+    /// A separately supplied overview must never replace a different listing photo.
+    pub fn scan_listing_labels(&self, photos: &[PathBuf]) -> Result<PhotoTagScan, Error> {
+        let first =
+            (photos.first() == Some(&self.source)).then(|| (self.asset(), self.original_size));
+        scan_photos_internal(self.client, photos, true, first)
+    }
+}
+
+// Keep at most two decode/resize jobs ahead of the serial API consumer. In
+// particular, a fast second decode must not change tie-breaking or send images
+// after a failed request. Scoped threads finish local work before we return.
+fn ordered_photos<T: Send>(
+    photos: &[PathBuf],
+    mut first: Option<T>,
+    prepare: impl Fn(&Path) -> Result<T, Error> + Sync,
+    mut consume: impl FnMut(&Path, T) -> Result<(), Error>,
+) -> Result<(), Error> {
+    std::thread::scope(|scope| {
+        let prepare = &prepare;
+        let mut remaining = photos.iter().skip(usize::from(first.is_some()));
+        let mut jobs = std::collections::VecDeque::new();
+        let mut fill = |jobs: &mut std::collections::VecDeque<_>| -> Result<(), Error> {
+            for path in remaining.by_ref().take(2 - jobs.len()) {
+                jobs.push_back(
+                    std::thread::Builder::new().spawn_scoped(scope, move || prepare(path))?,
+                );
+            }
+            Ok(())
+        };
+        fill(&mut jobs)?;
+        for path in photos {
+            let item = match first.take() {
+                Some(cached) => cached,
+                None => jobs
+                    .pop_front()
+                    .ok_or("Bildauftrag fehlt")?
+                    .join()
+                    .map_err(|_| "Bildaufbereitung abgebrochen")??,
+            };
+            fill(&mut jobs)?;
+            consume(path, item)?;
+        }
+        Ok(())
+    })
 }
 
 fn scan_photos_internal(
     client: &Client,
     photos: &[PathBuf],
     include_material: bool,
+    first: Option<(Image, [u32; 2])>,
 ) -> Result<PhotoTagScan, Error> {
     let mut scan = PhotoTagScan::default();
     let mut material_hits = 0usize;
-    for path in photos {
+    let prepare = |path: &Path| -> Result<_, Error> {
+        let _timer = crate::usage::ImageTimer::start("label_prepare");
         let prepared = prepare_upload_jpeg(path)?;
-        let image = Image::from_bytes(&prepared.jpeg_bytes)?;
+        Ok((
+            Image::from_bytes(&prepared.jpeg_bytes)?,
+            prepared.original_size,
+        ))
+    };
+    ordered_photos(photos, first, prepare, |path, (image, original_size)| {
         let mut questions = Questions::new()
             .with(
                 "brand_label_present",
@@ -141,7 +198,7 @@ fn scan_photos_internal(
                 "brand_label_present",
                 "brand_label_box",
                 path,
-                prepared.original_size,
+                original_size,
                 &mut scan.warnings,
             )?,
         );
@@ -152,7 +209,7 @@ fn scan_photos_internal(
                 "size_label_present",
                 "size_label_box",
                 path,
-                prepared.original_size,
+                original_size,
                 &mut scan.warnings,
             )?,
         );
@@ -166,7 +223,7 @@ fn scan_photos_internal(
                 "material_label_present",
                 "material_label_box",
                 path,
-                prepared.original_size,
+                original_size,
                 &mut scan.warnings,
             )? {
                 material_hits += 1;
@@ -178,7 +235,8 @@ fn scan_photos_internal(
                 ));
             }
         }
-    }
+        Ok(())
+    })?;
     if material_hits > 1 {
         scan.warnings.push(format!(
             "Mehrere Fotos mit Material-Etikett erkannt ({material_hits}); verwende den sichersten Treffer."
@@ -358,7 +416,7 @@ fn scan_photos_for_tags(
     photos: &[PathBuf],
     warnings: &mut Vec<String>,
 ) -> Result<(Option<TagCandidate>, Option<TagCandidate>), Error> {
-    let scan = scan_photos_internal(client, photos, false)?;
+    let scan = scan_photos_internal(client, photos, false, None)?;
     warnings.extend(scan.warnings);
     Ok((scan.brand, scan.size))
 }

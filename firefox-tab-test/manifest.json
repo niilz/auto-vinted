@@ -1,0 +1,12 @@
+{
+  "manifest_version": 2,
+  "name": "Vinted – neue Testtabs",
+  "version": "0.2.0",
+  "description": "Öffnet auf Anforderung der lokalen Bridge ein neues Verkaufsformular. Bestehende Tabs bleiben offen.",
+  "permissions": ["http://127.0.0.1/*"],
+  "background": { "page": "background.html" },
+  "browser_action": {
+    "default_title": "Vinted-Testtabs koppeln",
+    "default_popup": "popup.html"
+  }
+}

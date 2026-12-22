@@ -16,6 +16,8 @@ const LISTING_CROP_JPEG_QUALITY: u8 = 90;
 pub struct JevPhoto<'a> {
     pub(crate) client: &'a typesafe::blocking::Client,
     image: std::sync::Arc<typesafe::Image>,
+    pub(crate) source: std::path::PathBuf,
+    pub(crate) original_size: [u32; 2],
 }
 impl<'a> JevPhoto<'a> {
     pub fn new(
@@ -25,6 +27,8 @@ impl<'a> JevPhoto<'a> {
         let prepared = prepare_upload_jpeg(photo)?;
         Ok(Self {
             client,
+            source: photo.to_owned(),
+            original_size: prepared.original_size,
             image: typesafe::Image::from_bytes(prepared.jpeg_bytes)?.into(),
         })
     }
@@ -87,7 +91,7 @@ pub(crate) fn load_oriented(path: &Path) -> Result<DynamicImage, ImageError> {
 }
 
 /// Prepare an EXIF-oriented, proportionally downscaled, metadata-free JPEG for
-/// vision uploads while returning the full-resolution oriented frame and size.
+/// vision uploads. Retain the original dimensions, not the decoded frame.
 pub(crate) fn prepare_upload_jpeg(
     path: &Path,
 ) -> Result<PreparedUpload, Box<dyn Error + Send + Sync>> {

@@ -2,7 +2,7 @@ name: Draft checks
 
 on:
   push:
-    branches: [main, integration/draft-hardening]
+    branches: [main]
   pull_request:
   schedule:
     - cron: '35 5 * * 1'
@@ -25,6 +25,8 @@ jobs:
           package-manager-cache: false
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - run: npm --prefix vinted-agent ci --ignore-scripts --no-audit
+      - name: Ensure ShellCheck is installed
+        run: command -v shellcheck || (sudo apt-get update && sudo apt-get install -y shellcheck)
       - run: ./scripts/check.sh
       - name: Check dependencies
         run: |

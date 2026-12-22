@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import path from "node:path";
+import fs from "node:fs";
 import readline from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -19,10 +20,14 @@ import {
   createVintedExtension,
   defaultRunner,
   formatRunOutput,
+  type VintedCliRunner,
 } from "./vinted-extension.js";
 import { DraftBinding, pairing, assertProtocol } from "./resume.js";
+import { isEmptyDraftSnapshot, type DomSnapshot } from "./snapshot.js";
 
 interface CliOptions {
+  once?: boolean;
+  newTab?: boolean;
   dbPath?: string;
   resume?: string;
   provider: string;
@@ -54,7 +59,11 @@ export function parseArgs(argv: string[]): CliOptions {
       }
       return val;
     };
-    if (arg === "--resume") {
+    if (arg === "--new-tab") {
+      opts.newTab = true;
+    } else if (arg === "--once") {
+      opts.once = true;
+    } else if (arg === "--resume") {
       opts.resume = nextValue("Entwurfskennung fehlt");
     } else if (arg === "--db") {
       opts.dbPath = path.resolve(nextValue());
@@ -72,14 +81,64 @@ export function parseArgs(argv: string[]): CliOptions {
       opts.prompt = nextValue(`Wert fehlt für ${arg}`, true);
     } else if (arg === "-h" || arg === "--help") {
       console.log(
-        `Usage: ./scripts/run-agent.sh [--photo PFAD ...] [--price EUR] [--resume draft-ID] [--db PFAD.sqlite] [--provider openai] [--model gpt-6.2-sol] [--thinking medium] [--prompt "..."]`,
+        `Usage: ./scripts/run-agent.sh [--once [--new-tab]] [--photo PFAD ...] [--price EUR] [--resume draft-ID] [--db PFAD.sqlite] [--provider openai] [--model gpt-6.2-sol] [--thinking medium] [--prompt "..."]`,
       );
       process.exit(0);
     } else {
       throw new Error(`Unbekanntes Argument: ${arg}`);
     }
   }
+  if (opts.newTab && !opts.once) throw new Error("--new-tab erfordert --once.");
+  if (opts.once && opts.resume)
+    throw new Error(
+      "--once startet einen neuen Entwurf und ist nicht mit --resume kombinierbar.",
+    );
+  if (opts.once && !opts.photos.length)
+    throw new Error(
+      "--once benötigt mindestens ein freigegebenes Foto (--photo).",
+    );
   return opts;
+}
+
+export function assertOneShotForm(snapshot: DomSnapshot) {
+  if (snapshot?.url?.split(/[?#]/)[0] !== "https://www.vinted.de/items/new")
+    throw new Error("Kein gekoppeltes Vinted-Entwurfsformular.");
+  if (
+    snapshot.overlays?.length ||
+    snapshot.buttons.some((b) => b.label === "Seite neu laden") ||
+    snapshot.open_options?.some((o) =>
+      o.text?.includes("Sorry, etwas ist schiefgelaufen"),
+    )
+  )
+    throw new Error("Entwurfsformular nicht bereit. Bitte Firefox prüfen.");
+  // Fail before invoking a model. Rust checks the form again at the actual write boundary.
+  if (!isEmptyDraftSnapshot(snapshot))
+    throw new Error(
+      "Entwurfsformular nicht leer. Der vorhandene Entwurf wurde nicht verändert.",
+    );
+}
+
+export function openOneShotDbPath(tmp: string) {
+  // Avoid inheriting the SQLite conversation (and its images) from a previous fixture.
+  const root = path.join(tmp, "draft-test-runs");
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  const dir = fs.mkdtempSync(path.join(root, "run-"));
+  return path.join(dir, "agent.sqlite");
+}
+
+type RunStatus = "verified" | "review" | "failed";
+export function oneShotResult(dir: string | undefined, status: RunStatus) {
+  const draft_id = dir ? path.basename(dir) : null;
+  return {
+    exitCode: status === "verified" ? 0 : status === "review" ? 2 : 1,
+    result: {
+      status,
+      draft_id,
+      performance_path: draft_id
+        ? `tmp/drafts/${draft_id}/performance.json`
+        : null,
+    },
+  };
 }
 
 function clock(): string {
@@ -90,14 +149,38 @@ function logStep(message: string): void {
   console.error(`[${clock()}] ${message}`);
 }
 
+export async function withNewTab(
+  run: VintedCliRunner,
+  cwd: string,
+  execute: (initial: string) => Promise<void>,
+): Promise<void> {
+  // Use the same run ID for the entire lease. Even a failed inspection may
+  // have reserved a tab. Never fall back to inspecting an arbitrary open tab.
+  let completed = false;
+  try {
+    const initial = formatRunOutput(
+      await run(["bridge-exec", "--timeout-secs", "45", "open-tab"], cwd),
+    );
+    await execute(initial);
+    completed = true;
+  } finally {
+    try {
+      formatRunOutput(await run(["bridge-exec", "finish-tab"], cwd));
+    } catch (error) {
+      logStep(
+        "Tab-Freigabe nicht bestätigt. Bridge vor dem nächsten Lauf prüfen.",
+      );
+      if (completed) throw error;
+    }
+  }
+}
+
 async function main(): Promise<void> {
   // New SQLite transcripts and their sidecars may include private photographs.
   if (process.platform !== "win32") process.umask(0o077);
   const here = path.dirname(fileURLToPath(import.meta.url));
   const repoRoot = path.resolve(here, "..", "..");
   const opts = parseArgs(process.argv.slice(2));
-  const context = BACKGROUND_CONTEXT;
-
   const models = createOAuthModels();
   const drafts = path.join(repoRoot, "tmp/drafts");
   const bridge = pairing();
@@ -116,15 +199,26 @@ async function main(): Promise<void> {
       (line) => trace.diagnostic(line),
     ),
   );
-  const before = JSON.parse(
-    formatRunOutput(
-      await run(
-        ["bridge-exec", "inspect"],
-        path.join(repoRoot, "vinted-draft"),
-      ),
-    ),
-  );
+  const cwd = path.join(repoRoot, "vinted-draft");
+  const execute = (initial: string) =>
+    runAgent(initial, opts, repoRoot, binding, trace, run, models);
+  if (opts.newTab) return withNewTab(run, cwd, execute);
+  return execute(formatRunOutput(await run(["bridge-exec", "inspect"], cwd)));
+}
+
+async function runAgent(
+  initialSnapshot: string,
+  opts: CliOptions,
+  repoRoot: string,
+  binding: DraftBinding,
+  trace: DraftTrace,
+  run: VintedCliRunner,
+  models: ReturnType<typeof createOAuthModels>,
+): Promise<void> {
+  const context = BACKGROUND_CONTEXT;
+  const before = JSON.parse(initialSnapshot);
   assertProtocol(before);
+  if (opts.once) assertOneShotForm(before.snapshot);
   if (opts.resume) {
     binding.check(before.snapshot);
     opts.price ??= binding.price;
@@ -143,10 +237,14 @@ async function main(): Promise<void> {
   const registry = createRegistry();
   registry.install(vintedExt);
 
-  const storage = opts.dbPath
-    ? await openNodeSqliteStorage(opts.dbPath)
+  const dbPath =
+    opts.dbPath ??
+    (opts.once ? openOneShotDbPath(path.join(repoRoot, "tmp")) : undefined);
+  const storage = dbPath
+    ? await openNodeSqliteStorage(dbPath)
     : new MemoryStorage();
   const harness = await Harness.open(storage, { models, registry }, context);
+  const usageBaseline = (await harness.usage(context)).models;
 
   const root = await harness.root(context, {
     agent: {
@@ -156,10 +254,12 @@ async function main(): Promise<void> {
     },
   });
 
-  const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
+  const rl = opts.once
+    ? undefined
+    : readline.createInterface({
+        input: process.stdin,
+        output: process.stdout,
+      });
 
   // Human-readable workflow progress wired to pi-durable's `pi.live` document.
   const toolLabels: Record<string, string> = {
@@ -208,7 +308,8 @@ async function main(): Promise<void> {
   const runTurn = async (
     userText: string,
     budget?: CorrectionBudget,
-  ): Promise<void> => {
+  ): Promise<RunStatus> => {
+    let status: RunStatus = "failed";
     lastGenKey = "";
     const sub = await root.submit(
       { type: "input", content: userText },
@@ -217,6 +318,7 @@ async function main(): Promise<void> {
     const settled = await sub.wait(context);
     trace.endGeneration();
     if (settled.status === "done" && settled.type === "input") {
+      status = "review";
       const answer = await root.commit(
         (tx) => tx.entry(AssistantEntry, settled.answer),
         context,
@@ -241,6 +343,7 @@ async function main(): Promise<void> {
           );
           binding.check(observed.snapshot);
           open = validateForm(observed, binding.expected, binding.steps());
+          if (open.length === 0) status = "verified";
           verdict = open.length
             ? `⚠️ Offen oder nicht bestätigt: ${open.join(", ")}`
             : "Alle geprüften Felder bestätigt. Bitte in Firefox selbst prüfen und ggf. speichern.";
@@ -265,20 +368,19 @@ async function main(): Promise<void> {
       );
     }
     const usage = await harness.usage(context);
-    trace.finish(usage.models);
+    const invocationUsage = trace.finish(usage.models, usageBaseline);
     if (binding.dir)
       logStep("Laufzeiten: events.jsonl und performance.json im Draft-Ordner");
-    console.log(`[Usage] ${JSON.stringify(usage.models)}`);
+    console.log(`[Usage] ${JSON.stringify(invocationUsage)}`);
+    return status;
   };
 
   try {
-    const storageLabel = opts.dbPath
-      ? `SQLite (${opts.dbPath})`
-      : "RAM (ephemeral)";
+    const storageLabel = dbPath ? `SQLite (${dbPath})` : "RAM (ephemeral)";
     console.log(
       `vinted-agent (pi-durable) gestartet · Storage: ${storageLabel} · Modell: ${opts.provider}/${opts.modelId} (thinking=${opts.thinking})`,
     );
-    console.log("Beenden jederzeit mit 'exit' oder 'quit' am Prompt.");
+    if (rl) console.log("Beenden jederzeit mit 'exit' oder 'quit' am Prompt.");
     if (opts.photos.length > 0 || opts.prompt) {
       const initial = [
         opts.prompt ??
@@ -290,19 +392,35 @@ async function main(): Promise<void> {
       ]
         .filter(Boolean)
         .join("\n");
+      if (opts.once) {
+        let status: RunStatus = "failed";
+        try {
+          status = await runTurn(initial, new CorrectionBudget());
+        } finally {
+          const { exitCode, result } = oneShotResult(binding.dir, status);
+          process.exitCode = exitCode;
+          console.log(
+            `[Run] ${JSON.stringify({ ...result, db_path: dbPath })}`,
+          );
+        }
+        return;
+      }
       await runTurn(initial, new CorrectionBudget());
     }
 
-    while (true) {
+    while (rl) {
       const line = (await rl.question("du> ")).trim();
       if (!line || line === "exit" || line === "quit") break;
       await runTurn(line);
     }
   } finally {
-    binding.release();
-    await watch.stop();
-    rl.close();
-    await harness.close(context);
+    try {
+      await watch.stop();
+      rl?.close();
+      await harness.close(context);
+    } finally {
+      binding.release();
+    }
   }
 }
 

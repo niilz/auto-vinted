@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Vinted Draft Local Bridge
 // @namespace    https://local.auto-vinted
-// @version      1.2.2
+// @version      1.3.0
 // @description  Autonomously executes local vinted-draft DOM commands (photos, text, category & dropdown clicks) on /items/new. Never publishes.
 // @match        https://www.vinted.de/items/new*
 // @grant        GM_xmlhttpRequest
@@ -19,7 +19,12 @@
 (function () {
   "use strict";
 
-  const BRIDGE_VERSION = "1.2.2";
+  const BRIDGE_VERSION = "1.3.0";
+  // Keep the launch witness tied to this document. It is not a credential:
+  // the normal Violentmonkey pairing and a fresh random tab ID are still required.
+  const launch = globalThis.window?.location?.hash?.match(
+    /^#auto-vinted-([a-f0-9]{32})$/,
+  )?.[1];
   const DEFAULT_BRIDGE_URL = "http://127.0.0.1:4720";
   // Only Violentmonkey stores this secret. Never put it in page storage or the DOM.
   const TOKEN_KEY = "bridgeToken";
@@ -114,6 +119,7 @@
           "X-Vinted-Bridge-Version": BRIDGE_VERSION,
           "X-Vinted-Token": sessionToken,
           "X-Vinted-Tab": (tabId ??= crypto.randomUUID()),
+          ...(launch ? { "X-Vinted-Launch": launch } : {}),
           ...(bodyObj ? { "Content-Type": "application/json" } : {}),
         },
         data: bodyObj ? JSON.stringify(bodyObj) : undefined,
@@ -937,6 +943,18 @@
     async function tick() {
       let nextDelay = POLL_ACTIVE_MS;
       try {
+        // A newly opened page may still be hydrating. Only claim the first
+        // inspection once the base controls exist, never by retrying an upload.
+        if (
+          launch &&
+          !connected &&
+          !["title--input", "description--input", "price-input--input"].every(
+            (id) => document.querySelector(`[data-testid="${id}"]`),
+          )
+        ) {
+          timer = window.setTimeout(tick, POLL_ACTIVE_MS);
+          return;
+        }
         const token = sessionToken;
         const job = await bridgeRequest("GET", "/commands/next");
         if (token !== sessionToken || token !== GM_getValue(TOKEN_KEY, null))
@@ -984,6 +1002,11 @@
           }
         }
       } catch (error) {
+        if (launch && error.message?.startsWith("HTTP 409:")) {
+          setStatus("Testtab inaktiv – zur manuellen Prüfung offen.");
+          setDotColor("#64748b");
+          return;
+        }
         connected = false;
         setStatus(`Verbindung fehlgeschlagen: ${error.message}`);
         setDotColor("#64748b");

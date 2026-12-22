@@ -117,6 +117,10 @@ pub(super) struct Create {
 }
 #[derive(Subcommand)]
 pub(super) enum Action {
+    /// Request a fresh Firefox tab for this run and inspect the empty form.
+    OpenTab,
+    /// Park this run's test tab. No navigation or tab closing.
+    FinishTab,
     Inspect {
         note: Option<String>,
     },

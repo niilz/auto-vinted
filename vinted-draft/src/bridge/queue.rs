@@ -3,17 +3,35 @@ use super::{BrowserCommand, CommandOutcome, Duration, Instant, QueuedCommand, Va
 // A single form cannot safely run two mutating operations concurrently. A lost
 // acknowledgement must never cause a photo upload or a selection to be replayed.
 #[derive(Default)]
+enum TabMode {
+    #[default]
+    Manual,
+    Opening {
+        ticket: String,
+        claimed: bool,
+        expires: Instant,
+    },
+    Managed(String),
+    Parked,
+}
+
+#[derive(Default)]
 pub(super) struct CommandQueue {
+    mode: TabMode,
     tab: Option<String>,
     run: Option<String>,
     sequence: u64,
     deadline: Option<Instant>,
+    inspecting: bool,
     pending: Option<QueuedCommand>,
     completed: Option<CommandOutcome>,
 }
 impl CommandQueue {
     // Manual CLI diagnostics can precede an agent, but never interrupt one.
     pub fn accepts_run(&mut self, run: &str) -> bool {
+        if matches!(self.mode, TabMode::Parked) {
+            return false;
+        }
         if run.is_empty() {
             return self.run.is_none();
         }
@@ -22,15 +40,93 @@ impl CommandQueue {
         }
         self.run.get_or_insert_with(|| run.to_owned()) == run
     }
-    pub fn accepts_tab(&mut self, tab: &str) -> bool {
+    // A managed run owns the queue from the opening request until explicit
+    // release, even between individual commands. Never steal an interactive run.
+    pub fn open_tab(&mut self, run: &str) -> bool {
+        self.expire();
+        if self.deadline.is_some()
+            || self.run.is_some()
+            || run.is_empty()
+            || run.len() > 64
+            || !run.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return false;
+        }
+        let mut bytes = [0u8; 16];
+        if getrandom::fill(&mut bytes).is_err() {
+            return false;
+        }
+        self.mode = TabMode::Opening {
+            ticket: format!("{:032x}", u128::from_le_bytes(bytes)),
+            claimed: false,
+            expires: Instant::now() + Duration::from_secs(60),
+        };
+        self.run = Some(run.to_owned());
+        self.completed = None;
+        true
+    }
+    pub fn take_ticket(&mut self) -> Option<String> {
+        if let TabMode::Opening {
+            ticket,
+            claimed,
+            expires,
+        } = &mut self.mode
+            && !*claimed
+            && Instant::now() < *expires
+        {
+            // Lost response: fail closed rather than opening a duplicate tab.
+            *claimed = true;
+            return Some(ticket.clone());
+        }
+        None
+    }
+    pub fn finish_tab(&mut self, run: &str) -> bool {
+        self.expire();
+        if matches!(self.mode, TabMode::Manual)
+            || self.run.as_deref() != Some(run)
+            || (self.deadline.is_some() && !self.inspecting)
+        {
+            return false;
+        }
+        // A timed-out inspection may still be queued during the TTL grace period.
+        // It is safe to cancel a read, never an unacknowledged write.
+        self.deadline = None;
+        self.pending = None;
+        self.mode = TabMode::Parked;
+        self.completed = None;
+        self.run = None;
+        true
+    }
+    pub fn accepts_tab(&mut self, tab: &str, launch: &str) -> bool {
         if tab.is_empty() || tab.len() > 64 {
             return false;
         }
-        self.tab.get_or_insert_with(|| tab.to_owned()) == tab
+        match &self.mode {
+            TabMode::Manual => {
+                launch.is_empty() && self.tab.get_or_insert_with(|| tab.to_owned()) == tab
+            }
+            TabMode::Opening {
+                ticket,
+                claimed: true,
+                expires,
+            } if ticket == launch
+                && Instant::now() < *expires
+                && self.tab.as_deref() != Some(tab) =>
+            {
+                self.tab = Some(tab.to_owned());
+                self.mode = TabMode::Managed(launch.to_owned());
+                true
+            }
+            TabMode::Managed(ticket) => ticket == launch && self.tab.as_deref() == Some(tab),
+            _ => false,
+        }
     }
     /// Fixed controls can start a workflow. Category-specific IDs are only valid
     /// in the most recent successful observation; diagnostic text never grants a click.
     pub fn permits_target(&self, command: &BrowserCommand) -> bool {
+        if matches!(self.mode, TabMode::Opening { .. }) {
+            return matches!(command, BrowserCommand::InspectDom { .. });
+        }
         let dom = self
             .completed
             .as_ref()
@@ -93,6 +189,7 @@ impl CommandQueue {
         if self.deadline.is_some() {
             return None;
         }
+        self.inspecting = matches!(command, BrowserCommand::InspectDom { .. });
         self.sequence += 1;
         self.deadline = Some(Instant::now() + ttl.min(Duration::from_secs(60)));
         self.pending = Some(QueuedCommand {
@@ -162,6 +259,87 @@ fn dynamic_choices_are_limited_to_the_most_recent_live_snapshot() {
             exact: true
         }));
     }
+}
+
+#[test]
+fn one_shot_launches_are_exclusive_and_never_reuse_a_tab() {
+    let mut q = CommandQueue::default();
+    assert!(q.accepts_tab("original", ""));
+    assert!(q.open_tab("run-1"));
+    assert!(!q.open_tab("run-2"));
+    assert!(!q.accepts_tab("original", ""));
+    assert!(!q.accepts_tab("unknown", ""));
+    let first = q.take_ticket().unwrap();
+    assert!(q.take_ticket().is_none());
+    assert!(!q.accepts_tab("original", &first));
+    assert!(!q.accepts_tab("new", "wrong"));
+    assert!(q.accepts_tab("new", &first));
+    assert!(!q.accepts_tab("copy", &first));
+    assert!(q.accepts_run("run-1"));
+    assert!(!q.finish_tab("run-2"));
+    assert!(q.finish_tab("run-1"));
+    assert!(!q.accepts_tab("new", &first));
+    assert!(!q.accepts_run("run-1"));
+    assert!(!q.accepts_run(""));
+    assert!(q.open_tab("run-2"));
+    let second = q.take_ticket().unwrap();
+    assert_ne!(first, second);
+    assert!(!q.accepts_tab("new", &first));
+    assert!(q.accepts_tab("second", &second));
+    assert!(!q.accepts_run("run-1"));
+}
+
+#[test]
+fn cancellation_only_discards_pending_inspections_never_writes() {
+    let mut queue = CommandQueue::default();
+    let ttl = Duration::from_secs(30);
+    assert!(queue.open_tab("cancelled"));
+    let stale = queue.take_ticket().unwrap();
+    queue
+        .enqueue(
+            BrowserCommand::InspectDom {
+                note: String::new(),
+            },
+            ttl,
+        )
+        .unwrap();
+    assert!(queue.finish_tab("cancelled"));
+    assert!(queue.open_tab("next"));
+    let current = queue.take_ticket().unwrap();
+    assert!(!queue.accepts_tab("late", &stale));
+    assert!(queue.accepts_tab("current", &current));
+    assert!(queue.pop_next().is_none());
+    queue
+        .enqueue(
+            BrowserCommand::SetText {
+                target: "title--input".into(),
+                value: "Test".into(),
+            },
+            ttl,
+        )
+        .unwrap();
+    queue.pop_next().unwrap();
+    assert!(!queue.finish_tab("next"));
+    assert!(!queue.open_tab("concurrent"));
+}
+
+#[test]
+fn no_takeover_of_active_or_busy_sessions_or_after_bridge_restart() {
+    let mut q = CommandQueue::default();
+    assert!(!q.accepts_tab("stale", "old-ticket"));
+    assert!(!q.open_tab(""));
+    assert!(q.accepts_run("regular"));
+    assert!(!q.open_tab("other"));
+    assert!(!q.finish_tab("regular"));
+    let mut q = CommandQueue::default();
+    q.enqueue(
+        BrowserCommand::InspectDom {
+            note: String::new(),
+        },
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    assert!(!q.open_tab("new"));
 }
 
 #[test]

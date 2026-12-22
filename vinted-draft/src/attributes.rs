@@ -156,7 +156,7 @@ impl ColorChooser for JevColorChooser<'_> {
             .with(
                 "has_secondary_color",
                 Noul::new(
-                    "Does the garment in `photo` clearly feature a distinct second color (e.g. stripes, color-blocking, or a prominent pattern — not just a single solid color)?",
+                    "Is a distinct second color on the item in `photo` prominent enough to be worth listing as a Vinted search color? Count clear stripes, color blocks or a prominent pattern. Ignore small logos, stitching, labels, hardware, shadows, background objects and slight shade variations.",
                 ),
             );
 

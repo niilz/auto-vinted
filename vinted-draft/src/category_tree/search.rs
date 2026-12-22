@@ -203,6 +203,18 @@ impl Explorer<'_> {
         if routes.is_empty() || (exclude.is_none() && routes.len() == initial_count) {
             return Ok(None);
         }
+        // Exclude the original branch from probing, not from the decision.
+        // Both rounds store full paths; compare them relative to this menu
+        // so the original leaves compete directly with newly observed siblings.
+        let routes: Vec<_> = self
+            .candidates
+            .iter()
+            .map(|route| {
+                route
+                    .strip_prefix(prefix.as_slice())
+                    .ok_or("Kategoriepfade ohne gemeinsames Menü")
+            })
+            .collect::<Result<_, _>>()?;
         let choices: Vec<_> = routes
             .iter()
             .map(|r| CategoryOption {
@@ -232,8 +244,7 @@ impl Explorer<'_> {
         if matches.next().is_some() {
             return Ok(None);
         }
-        let route = &routes[index];
-        self.select(&[prefix.as_slice(), route].concat(), || Ok(()))?;
+        let route = routes[index];
         let mut steps = base.to_vec();
         for item in route {
             steps.push(CategoryStepRecord {
@@ -245,6 +256,7 @@ impl Explorer<'_> {
                 choice_probability: Some(pick.choice_probability),
             })
         }
+        self.select(&[prefix.as_slice(), route].concat(), || Ok(()))?;
         Ok(Some(CategorySelectionReport {
             path: steps.iter().map(|s| s.label.clone()).collect(),
             steps,
@@ -332,9 +344,22 @@ pub(super) fn recover(
     }
     if let (Some(parent), Some((last, base))) = (previous, steps.split_last())
         && !base.is_empty()
-        && let Some(report) = search.compare(chooser, base, parent, Some(&last.id))?
     {
-        return Ok(report);
+        // Ambiguity between subtypes is not evidence against a strongly
+        // preferred parent. Keep its leaves for review, but allow recovery
+        // from a real dead end where no complete route was found.
+        if !search.candidates.is_empty()
+            && last
+                .choice_probability
+                .is_some_and(|p| p >= STRONG_PREFERENCE)
+        {
+            eprintln!(
+                "{}",
+                json!({"event":"category.search","reason":"keep_branch"})
+            );
+        } else if let Some(report) = search.compare(chooser, base, parent, Some(&last.id))? {
+            return Ok(report);
+        }
     }
     eprintln!(
         "{}",

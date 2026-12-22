@@ -179,7 +179,14 @@ VINTED_RUN_ID="recorder-$(openssl rand -hex 16)" cargo run --locked --manifest-p
 - **Jacken:** Jev bestätigte `Jacken` mit 86 bzw. 87 % Auswahlwahrscheinlichkeit. Nach Unsicherheit bei der Unterkategorie verglich die Rückwärtssuche acht Pfade **ohne** die bisherigen Jacken. Beide Male wählte sie `Mäntel → Parkas` statt der Referenz `Jacken → Daunenjacken`. Die 91 bzw. 90 % für Parkas gelten nur innerhalb der eingeschränkten Auswahl.
 - **Hosen:** Der Vergleich von zwölf Pfaden unter `Hosen` und `Jeans` blieb mit 56 bzw. 48 % unbestätigt. Trotz 100 % für `Kleidung` wollte die Suche anschließend `Taschen & Rucksäcke` öffnen. Dieser Zweig wurde nicht aufgenommen; beide Fälle bleiben `unrecorded`.
 
-Zusammen mit den acht unveränderten Jev-Ergebnissen der ersten Serie sind das sieben Treffer, drei Abweichungen und zwei offene Fälle. Das ist kein neuer vollständiger Vergleichslauf. Vor weiteren Aufnahmen die Rückwärtssuche prüfen: `Explorer::compare` schließt den verlassenen Zweig über `exclude` aus, auch wenn nur dessen Unterkategorie unsicher war.
+Zusammen mit den acht unveränderten Jev-Ergebnissen der ersten Serie sind das sieben Treffer, drei Abweichungen und zwei offene Fälle. Das ist kein neuer vollständiger Vergleichslauf. In diesem Stand (`6427685`) schloss `Explorer::compare` den verlassenen Zweig über `exclude` aus, auch wenn nur dessen Unterkategorie unsicher war.
+
+**Nachtest der geänderten Rückwärtssuche.** Gleiche zehn Menüs, dieselben vier ersten Fotos (bytegleich), separater Testordner für `--jev-only`. Ein geänderter Algorithmus ändert den Menü-Hash nicht; im alten Ordner würden die bisherigen Fälle übersprungen. Die Bestätigung verlangt weiterhin mindestens 70 % für Passung und Auswahl. Zwei Änderungen betreffen nur die Suche nach einer unsicheren Unterkategorie:
+
+- Ab 90 % Auswahlwahrscheinlichkeit für den bereits bestätigten Elternzweig und mindestens einer vollständigen Route bleibt die Suche dort (`keep_branch`). Ohne vollständige Route bleibt ein Rücksprung möglich. Beide Hosen blieben nach dem Vergleich der zwölf Pfade offen; die Suche benötigte kein Taschenmenü mehr.
+- Bei einem Rücksprung wird der ursprüngliche Zweig nicht erneut erkundet, seine Kandidaten bleiben aber im Vergleich. Bei den Jacken konkurrierten 19 statt acht Pfade. Die höchste Auswahlwahrscheinlichkeit lag bei 50 bzw. 52 %. Jev enthielt sich, statt zweimal `Parkas` zu bestätigen.
+
+Damit gingen zwei Abweichungen und zwei fehlende Menüs in vier Enthaltungen über, **ohne neue exakte Treffer**. Alle vier Fälle benötigen eine weitere Entscheidung. Der isolierte Nachtest misst weder die Qualität noch die Kosten des späteren Agenten-Fallbacks. 16 Jev-Anfragen, 74.384 Eingabetokens, 27,936 s summierte Anfragezeit, 0,003124128 USD. Keine Sol-Aufrufe. Die Suchänderung spart in diesen vier Fällen keinen Modellaufruf. Ein einzelner Durchlauf mit schwankenden Antwortzeiten belegt keinen Geschwindigkeitsvorteil.
 
 ### Maße ohne Formularfeld
 

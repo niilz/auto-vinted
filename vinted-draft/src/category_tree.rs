@@ -20,6 +20,8 @@ pub const DEFAULT_ROOT_CATEGORY: &str = "Herren";
 const DEFAULT_MAX_DEPTH: usize = 8;
 const CATEGORY_TRIGGER_TESTID: &str = "catalog-select-dropdown-input";
 const CONFIRMED_THRESHOLD: f64 = 0.7;
+// Routing only: a strong preference never replaces the independent fit check.
+const STRONG_PREFERENCE: f64 = 0.90;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CategoryOption {
@@ -198,7 +200,7 @@ impl CategoryChooser for JevCategoryChooser<'_> {
         // These routing bounds never authorize the final selection.
         let focus = (pick.is_none()
             && (0.60..CONFIRMED_THRESHOLD).contains(&fits)
-            && choice_prob >= 0.90
+            && choice_prob >= STRONG_PREFERENCE
             && labels.contains(&choice.choice.as_str()))
         .then(|| ChoicePick {
             label: choice.choice.clone(),

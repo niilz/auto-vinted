@@ -30,7 +30,7 @@ Benötigt werden aktuelles stabiles Rust, Node.js 24 oder neuer, Firefox mit Vio
 
 ## Offene Arbeiten
 
-- **Modellvergleich:** Im [Kategoriebenchmark](docs/listing-benchmark.md#kategoriebenchmark-jev-sol-und-frühe-übergabe) prüfen, wann die Rückwärtssuche einen bestätigten Zweig verlassen darf. Bisherige Kandidaten beim Vergleich erhalten. Zustand anhand sichtbarer Gebrauchsspuren bewerten und Enthaltungen getrennt zählen.
+- **Modellvergleich:** Bei den vier Enthaltungen im [Kategoriebenchmark](docs/listing-benchmark.md#kategoriebenchmark-jev-sol-und-frühe-übergabe) gezielte Jev-Nachfragen gegen die Übergabe der vollständigen Kandidaten an Sol testen. Zustand anhand sichtbarer Gebrauchsspuren bewerten und Enthaltungen getrennt zählen.
 - **Maße:** Nach bestätigten Attributen erneut nach Maßfeldern suchen. Für fehlende Eingaben eine verlässliche Messung mit Maßstab unabhängig vom Formular ermöglichen. Bestätigte Werte mit Messweise und Einheit in die Beschreibung übernehmen, nicht aus Etikettgrößen ableiten.
 - **Qualitätssicherung:** Über die Aktivierung der CI-Vorlage und zusätzliche Lint-Regeln separat entscheiden. Es läuft derzeit keine GitHub-Actions-Pipeline aus diesem Repository.
 

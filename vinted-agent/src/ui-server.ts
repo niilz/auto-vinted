@@ -12,6 +12,7 @@ import {
   AssistantEntry,
   type ConversationView,
   type DocumentWatch,
+  ToolResultEntry,
   UserEntry,
 } from "@earendil-works/pi-durable";
 import { assertProtocol } from "./resume.js";
@@ -296,14 +297,49 @@ interface ProjectedMessage {
   text: string;
 }
 
+export interface TimelineToolField {
+  label: string;
+  value: string;
+  multiline?: boolean;
+}
+
+export type TimelineItem =
+  | { kind: "user"; id: string; text: string }
+  | { kind: "thinking"; id: string; text: string; live?: boolean }
+  | {
+      kind: "tool";
+      id: string;
+      name: string;
+      label: string;
+      status: "pending" | "running" | "done" | "error";
+      summary: string;
+      fields?: TimelineToolField[];
+      resultSummary?: string;
+      isError?: boolean;
+      durationMs?: number;
+    }
+  | { kind: "assistant"; id: string; text: string; live?: boolean }
+  | { kind: "error"; id: string; text: string };
+
 interface ProjectedConversation {
   messages: ProjectedMessage[];
+  items: TimelineItem[];
   partialText: string | null;
   live: {
     run: boolean;
     tools: Array<{ callId: string; name: string; status: string }>;
   };
 }
+
+const TOOL_TITLES: Record<string, string> = {
+  vinted_read_photo: "Bild / Messgitter betrachten",
+  vinted_inspect: "Formularzustand prüfen",
+  vinted_create: "Vinted-Workflow & Foto-Upload",
+  vinted_choose_category: "Kategoriepfad auswählen",
+  vinted_form_field: "Formularfeld setzen",
+  vinted_measure_and_fill: "Maße berechnen & eintragen",
+  vinted_update_attributes: "Attribute ergänzen",
+};
 
 function extractBlocksText(content: unknown): string {
   if (typeof content === "string") return content.trim();
@@ -322,38 +358,388 @@ function extractBlocksText(content: unknown): string {
     .trim();
 }
 
+function summarizeToolArguments(
+  name: string,
+  rawArgs: unknown,
+): { summary: string; fields?: TimelineToolField[] } {
+  const args =
+    rawArgs && typeof rawArgs === "object"
+      ? (rawArgs as Record<string, unknown>)
+      : {};
+  const strVal = (key: string) =>
+    typeof args[key] === "string" && (args[key] as string).trim()
+      ? (args[key] as string).trim()
+      : undefined;
+
+  if (name === "vinted_read_photo") {
+    return { summary: strVal("id") ?? "" };
+  }
+  if (name === "vinted_inspect") {
+    return { summary: strVal("note") ?? "Live-DOM" };
+  }
+  if (name === "vinted_choose_category") {
+    return {
+      summary:
+        args.candidate !== undefined ? `Pfad #${String(args.candidate)}` : "",
+    };
+  }
+  if (name === "vinted_form_field") {
+    const target = strVal("target") ?? "";
+    const val = strVal("value");
+    return { summary: val ? `${target} → ${val}` : target };
+  }
+  if (name === "vinted_update_attributes") {
+    const fields: TimelineToolField[] = [];
+    for (const [k, label] of [
+      ["brand", "Marke"],
+      ["size", "Größe"],
+      ["condition", "Zustand"],
+      ["package_size", "Paketgröße"],
+    ] as const) {
+      const v = strVal(k);
+      if (v) fields.push({ label, value: v });
+    }
+    return {
+      summary: fields.map((f) => `${f.label}: ${f.value}`).join(" · "),
+      fields: fields.length ? fields : undefined,
+    };
+  }
+  if (name === "vinted_measure_and_fill") {
+    const spans = Array.isArray(args.spans)
+      ? args.spans
+          .map((s) =>
+            s &&
+            typeof s === "object" &&
+            typeof (s as { label?: unknown }).label === "string"
+              ? (s as { label: string }).label
+              : "",
+          )
+          .filter(Boolean)
+      : [];
+    return { summary: spans.join(", ") };
+  }
+  if (name === "vinted_create") {
+    const fields: TimelineToolField[] = [];
+    const title = strVal("title");
+    const price = strVal("price");
+    const rootCat = strVal("root_category");
+    const brand = strVal("brand");
+    const size = strVal("size");
+    const condition = strVal("condition");
+    const pkg = strVal("package_size");
+    const description = strVal("description");
+    if (title) fields.push({ label: "Titel", value: title });
+    if (price) fields.push({ label: "Preis", value: `${price} €` });
+    if (rootCat) fields.push({ label: "Hauptkategorie", value: rootCat });
+    if (brand) fields.push({ label: "Marke", value: brand });
+    if (size) fields.push({ label: "Größe", value: size });
+    if (condition) fields.push({ label: "Zustand", value: condition });
+    if (pkg) fields.push({ label: "Paketgröße", value: pkg });
+    if (description) {
+      fields.push({
+        label: "Beschreibung",
+        value: description,
+        multiline: true,
+      });
+    }
+    const photosCount = Array.isArray(args.photos) ? args.photos.length : 0;
+    const parts = [
+      photosCount ? `${photosCount} Foto(s)` : "",
+      title ?? "",
+      price ? `${price} €` : "",
+    ].filter(Boolean);
+    return {
+      summary: parts.join(" · "),
+      fields: fields.length ? fields : undefined,
+    };
+  }
+  return { summary: "" };
+}
+
+function summarizeToolResult(
+  toolName: string,
+  rawText: string,
+  isError: boolean,
+): string {
+  const trimmed = rawText.trim();
+  if (isError) {
+    return trimmed.slice(0, 420) || "Tool-Aufruf fehlgeschlagen.";
+  }
+  if (toolName === "vinted_read_photo") {
+    return "Bild geladen";
+  }
+  if (!trimmed.startsWith("{")) {
+    return trimmed.slice(0, 240);
+  }
+  try {
+    const data = JSON.parse(trimmed) as Record<string, unknown>;
+    if (toolName === "vinted_measure_and_fill") {
+      const report = data.measure_report as
+        { measurements_cm?: Record<string, number> } | undefined;
+      const entries = Object.entries(report?.measurements_cm ?? {});
+      if (entries.length) {
+        return entries.map(([k, v]) => `${k}: ${v} cm`).join(" · ");
+      }
+      return "Maße berechnet";
+    }
+    if (toolName === "vinted_create" || toolName === "vinted_choose_category") {
+      const parts: string[] = [];
+      if (
+        typeof data.photos_uploaded === "number" &&
+        data.photos_uploaded > 0
+      ) {
+        parts.push(`${data.photos_uploaded} Fotos hochgeladen`);
+      }
+      if (
+        Array.isArray(data.category_candidates) &&
+        data.category_candidates.length > 0
+      ) {
+        parts.push(`${data.category_candidates.length} Kategorievorschläge`);
+      }
+      const pending = data.pending_measurements as
+        { required_fields?: Array<{ label?: string }> } | undefined;
+      const reqFields = (pending?.required_fields ?? [])
+        .map((f) => f.label)
+        .filter(Boolean);
+      if (reqFields.length) {
+        parts.push(`Maßgitter bereit (${reqFields.join(", ")})`);
+      }
+      return parts.join(" · ") || "Workflow-Schritt abgeschlossen";
+    }
+    if (toolName === "vinted_inspect") {
+      const openCount = Array.isArray(data.open_fields)
+        ? data.open_fields.length
+        : 0;
+      return openCount > 0
+        ? `Formular gelesen · ${openCount} offene(s) Feld(er)`
+        : "Formular gelesen · keine offenen Pflichtfelder";
+    }
+    if (toolName === "vinted_update_attributes") {
+      const attrs = (data.attributes ?? {}) as Record<string, unknown>;
+      const applied = [
+        attrs.brand ? `Marke: ${String(attrs.brand)}` : "",
+        attrs.size ? `Größe: ${String(attrs.size)}` : "",
+        attrs.condition ? `Zustand: ${String(attrs.condition)}` : "",
+        data.package_size ? `Paket: ${String(data.package_size)}` : "",
+      ].filter(Boolean);
+      if (typeof data.package_size_error === "string") {
+        applied.push(data.package_size_error);
+      }
+      return applied.join(" · ") || "Attribute aktualisiert";
+    }
+    if (typeof data.detail === "string") return data.detail;
+  } catch {
+    /* Fall back to compact plain text snippet */
+  }
+  return "Abgeschlossen";
+}
+
 function projectConversation(view: ConversationView): ProjectedConversation {
   const messages: ProjectedMessage[] = [];
+  const items: TimelineItem[] = [];
+
+  const liveRaw = view.docs["pi.live"] as
+    | {
+        run?: unknown;
+        generation?: {
+          attempt?: number;
+          message?: { content?: unknown };
+          retry?: { error?: string };
+        };
+        tools?: Array<{
+          callId: string;
+          name: string;
+          status: string;
+          output?: string;
+        }>;
+        runFailure?: { taskId?: string; reason: string; detail?: string };
+      }
+    | undefined;
+
+  const liveToolById = new Map(
+    (liveRaw?.tools ?? []).map((t) => [t.callId, t]),
+  );
+
+  // Collect completed tool results by `toolCallId` so each tool card in the
+  // timeline displays both its inputs and its outcome in a single coherent row.
+  const toolResults = new Map<
+    string,
+    { summary: string; isError: boolean; durationMs?: number }
+  >();
+  for (const entry of view.entries) {
+    if (!ToolResultEntry.is(entry)) continue;
+    for (const raw of entry.model ?? []) {
+      const tr = raw as {
+        toolCallId?: string;
+        toolName?: string;
+        content?: unknown;
+        isError?: boolean;
+        durationMs?: number;
+      };
+      if (!tr.toolCallId) continue;
+      const text = extractBlocksText(tr.content);
+      const isError = Boolean(tr.isError);
+      toolResults.set(tr.toolCallId, {
+        summary: summarizeToolResult(tr.toolName ?? "", text, isError),
+        isError,
+        durationMs: tr.durationMs,
+      });
+    }
+  }
+
+  const appendAssistantBlocks = (
+    idPrefix: string,
+    content: unknown,
+    isLive: boolean,
+  ): boolean => {
+    if (!Array.isArray(content)) return false;
+    let emitted = false;
+    content.forEach((rawBlock, idx) => {
+      if (!rawBlock || typeof rawBlock !== "object") return;
+      const block = rawBlock as {
+        type?: string;
+        text?: string;
+        thinking?: string;
+        redacted?: boolean;
+        id?: string;
+        name?: string;
+        arguments?: unknown;
+      };
+      if (block.type === "thinking") {
+        const thought = (block.thinking ?? "").trim();
+        const label =
+          thought ||
+          (block.redacted && isLive
+            ? "Modell plant nächsten Schritt (Reasoning aktiv)…"
+            : "");
+        if (label) {
+          items.push({
+            kind: "thinking",
+            id: `${idPrefix}:think:${idx}`,
+            text: label,
+            live: isLive,
+          });
+          emitted = true;
+        }
+      } else if (block.type === "toolCall" && block.name) {
+        const callId = block.id || `${idPrefix}:tool:${idx}`;
+        const completed = toolResults.get(callId);
+        const liveSlot = liveToolById.get(callId);
+        const { summary, fields } = summarizeToolArguments(
+          block.name,
+          block.arguments,
+        );
+        const status: "pending" | "running" | "done" | "error" = completed
+          ? completed.isError
+            ? "error"
+            : "done"
+          : isLive || liveSlot?.status === "running"
+            ? "running"
+            : liveSlot?.status === "pending"
+              ? "pending"
+              : "done";
+        items.push({
+          kind: "tool",
+          id: callId,
+          name: block.name,
+          label: TOOL_TITLES[block.name] ?? block.name,
+          status,
+          summary,
+          fields,
+          resultSummary: completed?.summary,
+          isError: completed?.isError,
+          durationMs: completed?.durationMs,
+        });
+        emitted = true;
+      } else if (block.type === "text") {
+        const txt = (block.text ?? "").trim();
+        if (txt) {
+          items.push({
+            kind: "assistant",
+            id: `${idPrefix}:text:${idx}`,
+            text: txt,
+            live: isLive,
+          });
+          emitted = true;
+        }
+      }
+    });
+    return emitted;
+  };
+
   for (const entry of view.entries) {
     if (UserEntry.is(entry)) {
       const text = (entry.model ?? [])
         .map((m) => extractBlocksText((m as { content?: unknown }).content))
         .filter(Boolean)
         .join("\n");
-      if (text) messages.push({ id: String(entry.id), role: "user", text });
+      if (text) {
+        messages.push({ id: String(entry.id), role: "user", text });
+        items.push({ kind: "user", id: String(entry.id), text });
+      }
     } else if (AssistantEntry.is(entry)) {
       const text = (entry.model ?? [])
         .map((m) => extractBlocksText((m as { content?: unknown }).content))
         .filter(Boolean)
         .join("\n");
-      if (text)
+      if (text) {
         messages.push({ id: String(entry.id), role: "assistant", text });
+      }
+      (entry.model ?? []).forEach((rawMsg, mIdx) => {
+        const msg = rawMsg as { content?: unknown; errorMessage?: string };
+        appendAssistantBlocks(
+          `${String(entry.id)}:${mIdx}`,
+          msg.content,
+          false,
+        );
+        if (msg.errorMessage) {
+          items.push({
+            kind: "error",
+            id: `${String(entry.id)}:${mIdx}:err`,
+            text: msg.errorMessage,
+          });
+        }
+      });
     }
   }
 
-  const liveRaw = view.docs["pi.live"] as
-    | {
-        run?: unknown;
-        generation?: { message?: { content?: unknown } };
-        tools?: Array<{ callId: string; name: string; status: string }>;
-      }
-    | undefined;
+  // Project in-flight generation so the UI responds immediately with live
+  // reasoning, streaming tool arguments (e.g. title/description), or text.
+  if (liveRaw?.generation) {
+    const hadLiveBlocks = appendAssistantBlocks(
+      "live",
+      liveRaw.generation.message?.content,
+      true,
+    );
+    if (!hadLiveBlocks) {
+      items.push({
+        kind: "thinking",
+        id: "live:waiting",
+        text: liveRaw.generation.retry?.error
+          ? `Wiederhole Anfrage nach Fehler: ${liveRaw.generation.retry.error}`
+          : "Modell analysiert Fotos & plant nächsten Schritt…",
+        live: true,
+      });
+    }
+  }
+
+  if (!liveRaw?.run && liveRaw?.runFailure) {
+    const detail = liveRaw.runFailure.detail
+      ? `: ${liveRaw.runFailure.detail}`
+      : "";
+    items.push({
+      kind: "error",
+      id: `failure:${liveRaw.runFailure.taskId ?? liveRaw.runFailure.reason}`,
+      text: `Agentenlauf beendet (${liveRaw.runFailure.reason})${detail}`,
+    });
+  }
 
   const partialText =
     extractBlocksText(liveRaw?.generation?.message?.content) || null;
 
   return {
     messages,
+    items,
     partialText,
     live: {
       run: Boolean(liveRaw?.run),

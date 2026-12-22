@@ -524,6 +524,13 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
       gap: 8px;
     }
 
+    .row-flex {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
     .banner {
       margin: 10px 14px 0;
       padding: 9px 12px;
@@ -625,12 +632,156 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
     .msg-role { font-weight: 700; letter-spacing: 0.05em; }
     .msg.user .msg-role { color: var(--cyan); }
     .msg.assistant .msg-role { color: var(--green); }
+    .msg.thinking {
+      background: rgba(148, 163, 184, 0.05);
+      border-style: dashed;
+      border-color: var(--border-hi);
+      padding: 8px 12px;
+    }
+    .msg.thinking.live {
+      border-color: rgba(34, 211, 238, 0.5);
+      background: rgba(34, 211, 238, 0.06);
+    }
+    .msg.thinking .msg-role { color: var(--muted); }
+    .msg.thinking.live .msg-role { color: var(--cyan); }
+    .msg.thinking .msg-body {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .msg.error {
+      background: var(--rose-bg);
+      border-color: rgba(244, 63, 94, 0.5);
+    }
+    .msg.error .msg-role { color: var(--rose); }
     .msg-body {
       white-space: pre-wrap;
       word-break: break-word;
       font-size: 13.5px;
       line-height: 1.55;
       color: var(--text);
+    }
+
+    /* Tool Execution Cards in Main Stream */
+    .tool-card {
+      border: 1px solid var(--border-hi);
+      border-radius: 7px;
+      background: #0c1118;
+      padding: 9px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .tool-card.running {
+      border-color: rgba(34, 211, 238, 0.55);
+      box-shadow: 0 0 16px rgba(34, 211, 238, 0.08);
+    }
+    .tool-card.error {
+      border-color: rgba(244, 63, 94, 0.55);
+    }
+    .tool-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .tool-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .tool-title {
+      font-weight: 600;
+      font-size: 12.5px;
+      color: var(--text);
+    }
+    .tool-fn {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--muted);
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+    }
+    .tool-summary {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: #bae6fd;
+    }
+    .tool-fields {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 6px;
+    }
+    .tool-kv {
+      padding: 5px 8px;
+      border-radius: 5px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .tool-kv-label {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .tool-kv-val {
+      color: var(--text);
+      font-weight: 500;
+      word-break: break-word;
+    }
+    details.tool-desc {
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--panel-2);
+    }
+    details.tool-desc > summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 6px 9px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--cyan);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    details.tool-desc > summary::-webkit-details-marker { display: none; }
+    .tool-desc-body {
+      padding: 8px 10px;
+      border-top: 1px solid var(--border);
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 12.5px;
+      color: var(--text);
+    }
+    .tool-live-feed {
+      padding: 6px 9px;
+      border-radius: 5px;
+      background: rgba(34, 211, 238, 0.05);
+      border: 1px solid rgba(34, 211, 238, 0.22);
+      font-family: var(--mono);
+      font-size: 11px;
+      color: #a5f3fc;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      max-height: 120px;
+      overflow-y: auto;
+    }
+    .tool-result {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--green);
+      padding-top: 3px;
+      border-top: 1px solid var(--border);
+    }
+    .tool-result.err {
+      color: #fda4af;
     }
 
     .composer {
@@ -703,6 +854,7 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
           <span class="dot" id="tabDot"></span>
           <span id="tabLabel">VINTED-TAB: UNGEPRÜFT</span>
         </span>
+        <button type="button" class="btn-mono" id="openPopupBtn" title="Öffnet https://www.vinted.de/items/new als eigenes sichtbares Popup-Fenster neben Studio (verhindert Firefox-Hintergrunddrosselung)">↗ Vinted-Popup</button>
         <button type="button" class="btn-mono" id="probeBtn" title="Prüft live, ob https://www.vinted.de/items/new gekoppelt und leer ist">↻ Tab prüfen</button>
         <span class="pill" id="draftPill">DRAFT: —</span>
       </div>
@@ -719,8 +871,8 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
       </summary>
       <div class="guide-grid">
         <div class="guide-step">
-          <div class="guide-step-num">01 // FIREFOX-TAB</div>
-          Öffne genau einen leeren Tab auf <code>vinted.de/items/new</code>. Einmalig das Userscript unter <code>/vinted-bridge.user.js</code> installieren und mit <code>bridge.token</code> koppeln.
+          <div class="guide-step-num">01 // VINTED-POPUP</div>
+          Klicke oben auf <strong>↗ Vinted-Popup</strong>, damit <code>vinted.de/items/new</code> als <strong>eigenes sichtbares Fenster</strong> neben Studio läuft (kein verdeckter Hintergrund-Tab!). Einmalig Userscript unter <code>/vinted-bridge.user.js</code> installieren &amp; koppeln.
         </div>
         <div class="guide-step">
           <div class="guide-step-num">02 // FOTOS DROPPEN</div>
@@ -784,13 +936,13 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
 
       <section class="console-card">
         <div class="console-top">
-          <div style="display:flex; gap:8px; align-items:center;">
+          <div class="row-flex">
             <div class="card-header">
               <span><span class="accent">PI-DURABLE</span> // AGENT OUTPUT</span>
             </div>
             <span id="runStatusTag" class="tag">IDLE</span>
           </div>
-          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <div class="row-flex">
             <span class="pill" id="usagePill" title="Token-Verbrauch &amp; geschätzte Modellkosten dieser Sitzung">0 TOK · $0.0000</span>
             <span class="pill" id="ssePill">
               <span class="dot" id="sseDot"></span>
@@ -816,9 +968,9 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
           </div>
         </div>
 
-        <details class="telemetry-drawer" id="telemetryDrawer" open>
+        <details class="telemetry-drawer" id="telemetryDrawer">
           <summary>
-            <span>TOOL &amp; BRIDGE TELEMETRIE</span>
+            <span>BRIDGE &amp; WORKFLOW ROH-LOG</span>
             <span id="telemetryActive">Bereit</span>
           </summary>
           <div class="telemetry-log" id="telemetryLog">
@@ -864,6 +1016,7 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
       const priceInput = el("priceInput");
       const notesInput = el("notesInput");
       const startBtn = el("startBtn");
+      const openPopupBtn = el("openPopupBtn");
       const probeBtn = el("probeBtn");
       const resetBtn = el("resetBtn");
       const abortBtn = el("abortBtn");
@@ -901,6 +1054,7 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
       let overlayRev = 0;
       let dragSourceId = null;
       let toastTimer = null;
+      const openDetailKeys = new Set();
 
       function notify(msg, isErr = false) {
         toast.textContent = msg;
@@ -1176,63 +1330,239 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
         }
       }
 
+      function formatDuration(ms) {
+        if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
+        return ms >= 1000 ? (ms / 1000).toFixed(1) + "s" : Math.round(ms) + "ms";
+      }
+
       function renderConversation() {
-        const items = (conversation && conversation.messages) || [];
-        const partial = conversation && conversation.partialText;
-        if (!items.length && !partial) {
+        const timeline =
+          (conversation && Array.isArray(conversation.items) && conversation.items) ||
+          [];
+        const fallbackMsgs = (conversation && conversation.messages) || [];
+        const items = timeline.length
+          ? timeline
+          : fallbackMsgs.map((m) => ({ kind: m.role, id: m.id, text: m.text }));
+
+        if (!items.length) {
           stream.replaceChildren(emptyState);
           emptyState.hidden = false;
           return;
         }
         emptyState.hidden = true;
-        const nearBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 90;
+        const nearBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 110;
         stream.replaceChildren();
 
-        for (const m of items) {
-          const box = document.createElement("article");
-          box.className = "msg " + m.role;
-          const head = document.createElement("div");
-          head.className = "msg-head";
-          const role = document.createElement("span");
-          role.className = "msg-role";
-          role.textContent = m.role === "user" ? "VERKÄUFER // INPUT" : "VINTED-AGENT // ENTWURF";
-          head.appendChild(role);
+        const progressLog = (uiState && uiState.progressLog) || [];
 
-          if (m.role === "assistant" && m.text) {
-            const copyBtn = document.createElement("button");
-            copyBtn.type = "button";
-            copyBtn.className = "btn-mono";
-            copyBtn.textContent = "Kopieren";
-            copyBtn.addEventListener("click", async () => {
-              await navigator.clipboard.writeText(m.text);
-              notify("Antwort in die Zwischenablage kopiert.");
-            });
-            head.appendChild(copyBtn);
+        for (const item of items) {
+          if (item.kind === "user" || item.kind === "assistant") {
+            const box = document.createElement("article");
+            box.className = "msg " + item.kind + (item.live ? " live" : "");
+            const head = document.createElement("div");
+            head.className = "msg-head";
+            const role = document.createElement("span");
+            role.className = "msg-role";
+            role.textContent =
+              item.kind === "user"
+                ? "VERKÄUFER // INPUT"
+                : item.live
+                  ? "VINTED-AGENT // SCHREIBT…"
+                  : "VINTED-AGENT // ERGEBNIS";
+            head.appendChild(role);
+
+            if (item.kind === "assistant" && item.text && !item.live) {
+              const copyBtn = document.createElement("button");
+              copyBtn.type = "button";
+              copyBtn.className = "btn-mono";
+              copyBtn.textContent = "Kopieren";
+              copyBtn.addEventListener("click", async () => {
+                await navigator.clipboard.writeText(item.text);
+                notify("Antwort in die Zwischenablage kopiert.");
+              });
+              head.appendChild(copyBtn);
+            }
+            box.appendChild(head);
+
+            const body = document.createElement("div");
+            body.className = "msg-body";
+            body.textContent = item.text || "";
+            box.appendChild(body);
+            stream.appendChild(box);
+            continue;
           }
-          box.appendChild(head);
 
-          const body = document.createElement("div");
-          body.className = "msg-body";
-          body.textContent = m.text;
-          box.appendChild(body);
-          stream.appendChild(box);
-        }
+          if (item.kind === "thinking") {
+            const box = document.createElement("article");
+            box.className = "msg thinking" + (item.live ? " live" : "");
+            const head = document.createElement("div");
+            head.className = "msg-head";
+            const role = document.createElement("span");
+            role.className = "msg-role";
+            role.textContent = item.live
+              ? "● AGENT // DENKT NACH…"
+              : "AGENT // DENKSCHRITT";
+            head.appendChild(role);
+            box.appendChild(head);
 
-        if (partial) {
-          const box = document.createElement("article");
-          box.className = "msg assistant live";
-          const head = document.createElement("div");
-          head.className = "msg-head";
-          const role = document.createElement("span");
-          role.className = "msg-role";
-          role.textContent = "VINTED-AGENT // STREAMING…";
-          head.appendChild(role);
-          box.appendChild(head);
-          const body = document.createElement("div");
-          body.className = "msg-body";
-          body.textContent = partial;
-          box.appendChild(body);
-          stream.appendChild(box);
+            const body = document.createElement("div");
+            body.className = "msg-body";
+            body.textContent = item.text || "";
+            box.appendChild(body);
+            stream.appendChild(box);
+            continue;
+          }
+
+          if (item.kind === "error") {
+            const box = document.createElement("article");
+            box.className = "msg error";
+            const head = document.createElement("div");
+            head.className = "msg-head";
+            const role = document.createElement("span");
+            role.className = "msg-role";
+            role.textContent = "FEHLER // LAUFZEIT";
+            head.appendChild(role);
+            box.appendChild(head);
+
+            const body = document.createElement("div");
+            body.className = "msg-body";
+            body.textContent = item.text || "";
+            box.appendChild(body);
+            stream.appendChild(box);
+            continue;
+          }
+
+          if (item.kind === "tool") {
+            const card = document.createElement("article");
+            card.className =
+              "tool-card" +
+              (item.status === "running" ? " running" : "") +
+              (item.status === "error" ? " error" : "");
+
+            const head = document.createElement("div");
+            head.className = "tool-head";
+
+            const titleWrap = document.createElement("div");
+            titleWrap.className = "tool-title-wrap";
+            const title = document.createElement("span");
+            title.className = "tool-title";
+            title.textContent = item.label || item.name;
+            titleWrap.appendChild(title);
+
+            const fnBadge = document.createElement("span");
+            fnBadge.className = "tool-fn";
+            fnBadge.textContent = item.name;
+            titleWrap.appendChild(fnBadge);
+            head.appendChild(titleWrap);
+
+            const statusTag = document.createElement("span");
+            const dur = formatDuration(item.durationMs);
+            if (item.status === "running") {
+              statusTag.className = "tag info";
+              statusTag.textContent = "● LÄUFT…";
+            } else if (item.status === "error") {
+              statusTag.className = "tag err";
+              statusTag.textContent = dur ? "FEHLER · " + dur : "FEHLER";
+            } else if (item.status === "pending") {
+              statusTag.className = "tag";
+              statusTag.textContent = "WARTET";
+            } else {
+              statusTag.className = "tag ok";
+              statusTag.textContent = dur ? "OK · " + dur : "OK";
+            }
+            head.appendChild(statusTag);
+            card.appendChild(head);
+
+            if (item.summary && (!item.fields || !item.fields.length)) {
+              const sum = document.createElement("div");
+              sum.className = "tool-summary";
+              sum.textContent = item.summary;
+              card.appendChild(sum);
+            }
+
+            if (Array.isArray(item.fields) && item.fields.length) {
+              const shortFields = item.fields.filter((f) => !f.multiline);
+              const longFields = item.fields.filter((f) => f.multiline);
+
+              if (shortFields.length) {
+                const grid = document.createElement("div");
+                grid.className = "tool-fields";
+                for (const f of shortFields) {
+                  const kv = document.createElement("div");
+                  kv.className = "tool-kv";
+                  const lbl = document.createElement("div");
+                  lbl.className = "tool-kv-label";
+                  lbl.textContent = f.label;
+                  const val = document.createElement("div");
+                  val.className = "tool-kv-val";
+                  val.textContent = f.value;
+                  kv.appendChild(lbl);
+                  kv.appendChild(val);
+                  grid.appendChild(kv);
+                }
+                card.appendChild(grid);
+              }
+
+              for (const f of longFields) {
+                const detailKey = item.id + ":" + f.label;
+                const det = document.createElement("details");
+                det.className = "tool-desc";
+                // Auto-open the generated listing description so the seller sees it immediately!
+                det.open = openDetailKeys.has(detailKey) || f.label === "Beschreibung";
+                det.addEventListener("toggle", () => {
+                  if (det.open) openDetailKeys.add(detailKey);
+                  else openDetailKeys.delete(detailKey);
+                });
+
+                const summaryEl = document.createElement("summary");
+                const leftSpan = document.createElement("span");
+                leftSpan.textContent = "▾ " + f.label.toUpperCase() + " (" + f.value.length + " Zeichen)";
+                summaryEl.appendChild(leftSpan);
+
+                const copyFieldBtn = document.createElement("button");
+                copyFieldBtn.type = "button";
+                copyFieldBtn.className = "btn-mono";
+                copyFieldBtn.textContent = "Kopieren";
+                copyFieldBtn.addEventListener("click", async (ev) => {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  await navigator.clipboard.writeText(f.value);
+                  notify(f.label + " kopiert.");
+                });
+                summaryEl.appendChild(copyFieldBtn);
+                det.appendChild(summaryEl);
+
+                const bodyEl = document.createElement("div");
+                bodyEl.className = "tool-desc-body";
+                bodyEl.textContent = f.value;
+                det.appendChild(bodyEl);
+                card.appendChild(det);
+              }
+            }
+
+            // Stream the latest Rust/Bridge/Jev steps right inside the active running tool card!
+            if (item.status === "running" && progressLog.length > 0) {
+              const feed = document.createElement("div");
+              feed.className = "tool-live-feed";
+              const recent = progressLog.slice(-10);
+              for (const step of recent) {
+                const line = document.createElement("div");
+                line.textContent = step.at + "  " + step.text;
+                feed.appendChild(line);
+              }
+              card.appendChild(feed);
+              feed.scrollTop = feed.scrollHeight;
+            }
+
+            if (item.resultSummary) {
+              const resRow = document.createElement("div");
+              resRow.className = item.isError ? "tool-result err" : "tool-result";
+              resRow.textContent = (item.isError ? "✕ " : "✓ ") + item.resultSummary;
+              card.appendChild(resRow);
+            }
+
+            stream.appendChild(card);
+          }
         }
 
         if (nearBottom) stream.scrollTop = stream.scrollHeight;
@@ -1348,6 +1678,28 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
         }
       });
 
+      openPopupBtn.addEventListener("click", () => {
+        const availW = window.screen.availWidth || 1440;
+        const availH = window.screen.availHeight || 900;
+        const availLeft = window.screen.availLeft || 0;
+        const availTop = window.screen.availTop || 0;
+        const width = Math.max(760, Math.min(1080, Math.floor(availW * 0.54)));
+        const height = Math.max(720, availH - 40);
+        const left = availLeft + Math.max(0, availW - width - 16);
+        const top = availTop + 20;
+        const features = [
+          "popup=yes",
+          "width=" + width,
+          "height=" + height,
+          "left=" + left,
+          "top=" + top,
+          "noopener",
+          "noreferrer",
+        ].join(",");
+        window.open("https://www.vinted.de/items/new", "_blank", features);
+        notify("Vinted-Popup geöffnet – bitte neben Studio sichtbar lassen.");
+      });
+
       probeBtn.addEventListener("click", async () => {
         probeBtn.disabled = true;
         tabLabel.textContent = "VINTED-TAB: PRÜFE…";
@@ -1453,10 +1805,10 @@ export function renderStudioHtml(opts: StudioPageOptions): string {
               conversation = payload.conversation;
             }
             renderPhotos();
-            renderInspector();
+            renderStatusAndTelemetry();
             renderConversation();
-          } catch {
-            /* Ignore malformed event frame */
+          } catch (err) {
+            console.error("SSE render error:", err);
           }
         });
       }

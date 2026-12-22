@@ -9,6 +9,7 @@ import {
   fauxAssistantMessage,
   fauxProvider,
   fauxText,
+  fauxThinking,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
 import type { VintedCliRunner } from "./vinted-extension.js";
@@ -318,6 +319,8 @@ test("Single-Port server enforces cookie/Host/Origin/CSRF guards while transpare
   assert.doesNotMatch(html, /id="fieldMatrix"/);
   assert.match(html, /id="usagePill"/);
   assert.match(html, /id="overlayContainer"/);
+  assert.match(html, /id="openPopupBtn"/);
+  assert.doesNotMatch(html, /renderInspector/);
 
   // 8. Passive Violentmonkey telemetry reports live Firefox tab connection state (204, 403, 409).
   const statusConnected = JSON.parse(
@@ -532,6 +535,7 @@ test("Studio upload, reorder, pi-durable SSE stream, F5 reload rehydration, over
   faux.setResponses([
     fauxAssistantMessage(
       [
+        fauxThinking("Analysiere Fotos und Zollstock…"),
         fauxToolCall("vinted_create", {
           photos: ["photo-1", "photo-2"],
           title: "Wollpullover Grau",
@@ -679,7 +683,17 @@ test("Studio upload, reorder, pi-durable SSE stream, F5 reload rehydration, over
   const waitForVerifiedSse = () =>
     new Promise<{
       ui: { status: string; draftId: string; hasOverlay: boolean };
-      conversation: { messages: Array<{ role: string; text: string }> };
+      conversation: {
+        messages: Array<{ role: string; text: string }>;
+        items: Array<{
+          kind: string;
+          name?: string;
+          text?: string;
+          summary?: string;
+          resultSummary?: string;
+          fields?: Array<{ label: string; value: string }>;
+        }>;
+      };
       photos: Array<{ id: string }>;
     }>((resolve, reject) => {
       const req = http.request(
@@ -721,6 +735,39 @@ test("Studio upload, reorder, pi-durable SSE stream, F5 reload rehydration, over
   assert.equal(settled.ui.hasOverlay, true);
   assert.equal(fs.readFileSync(createdFiles[0]!, "utf8"), "IMG_OVERVIEW");
   assert.equal(fs.readFileSync(createdFiles[1]!, "utf8"), "IMG_DETAIL");
+
+  // Rich live timeline items expose thinking, tool calls (with listing drafts), tool results, and answers!
+  const items = settled.conversation.items;
+  assert.ok(Array.isArray(items), "Expected conversation.items timeline array");
+  assert.ok(
+    items.some(
+      (it) =>
+        it.kind === "thinking" &&
+        it.text?.includes("Analysiere Fotos und Zollstock"),
+    ),
+  );
+  const createTool = items.find(
+    (it) => it.kind === "tool" && it.name === "vinted_create",
+  );
+  assert.ok(createTool);
+  assert.ok(
+    createTool.fields?.some(
+      (f) => f.label === "Titel" && f.value === "Wollpullover Grau",
+    ),
+  );
+  assert.ok(
+    createTool.fields?.some(
+      (f) => f.label === "Beschreibung" && f.value === "Weicher Pullover",
+    ),
+  );
+  assert.match(createTool.resultSummary ?? "", /2 Fotos hochgeladen/);
+
+  const measureTool = items.find(
+    (it) => it.kind === "tool" && it.name === "vinted_measure_and_fill",
+  );
+  assert.ok(measureTool);
+  assert.match(measureTool.summary ?? "", /Gesamtlänge/);
+  assert.match(measureTool.resultSummary ?? "", /Gesamtlänge: 70 cm/);
 
   // Verify file mode on staged photo is 0600 on Unix
   if (process.platform !== "win32") {
@@ -889,4 +936,193 @@ test("startManagedBridge supervises real Rust vinted-draft bridge and preserves 
     },
   });
   assert.equal(healthAfter.status, 200);
+});
+
+test("SSE timeline preserves generated title, description, and tool error details when vinted_create fails mid-run", async (t) => {
+  const sandbox = makeTestTempDir("ui-tool-err-");
+  const previousHome = process.env.HOME;
+  process.env.HOME = sandbox;
+  const fakeBridge = await startFakeInternalBridge();
+
+  const tokenDir = path.join(sandbox, ".local/state/auto-vinted");
+  fs.mkdirSync(tokenDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(tokenDir, "bridge.token"), "c".repeat(64), {
+    mode: 0o600,
+  });
+
+  const draftsDir = path.join(sandbox, "drafts");
+  fs.mkdirSync(draftsDir, { recursive: true, mode: 0o700 });
+  const stagingRoot = path.join(sandbox, "staging");
+
+  const runner: VintedCliRunner = async (args) => {
+    const sub = args[1] === "--url" ? [args[0], ...args.slice(3)] : [...args];
+    if (sub[0] === "bridge-exec" && sub[1] === "inspect") {
+      return {
+        exitCode: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          detail: "DOM ausgelesen (draft-v2)",
+          snapshot: {
+            url: "https://www.vinted.de/items/new",
+            fields: [],
+            buttons: [],
+            open_options: [],
+            overlays: [],
+          },
+          open_fields: [],
+        }),
+      };
+    }
+    if (sub[0] === "create") {
+      return {
+        exitCode: 1,
+        stderr: "Zeitüberschreitung beim Warten auf Firefox-Userscript\n",
+        stdout: "",
+      };
+    }
+    throw new Error(`Unexpected runner command: ${sub.join(" ")}`);
+  };
+
+  const models = createModels();
+  const faux = fauxProvider({
+    provider: "ui-err-test",
+    models: [{ id: "m1", input: ["text"] }],
+  });
+  models.setProvider(faux.provider);
+  faux.setResponses([
+    fauxAssistantMessage(
+      [
+        fauxToolCall("vinted_create", {
+          photos: ["photo-1"],
+          title: "Leinenhemd Weiß",
+          description: "Luftiges Sommerhemd aus Leinen",
+          price: "22",
+        }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage([
+      fauxText("Der Upload wurde wegen einer Zeitüberschreitung abgebrochen."),
+    ]),
+  ]);
+
+  const studio = await startStudioServer({
+    repoRoot,
+    host: "127.0.0.1",
+    port: 0,
+    stagingRoot,
+    draftsDir,
+    bridge: fakeBridge.bridge,
+    previewPhoto: async (file) => fs.readFileSync(file),
+    sessionDefaults: {
+      provider: "ui-err-test",
+      modelId: "m1",
+      models,
+      runner,
+    },
+  });
+
+  t.after(async () => {
+    process.env.HOME = previousHome;
+    await studio.close();
+    await fakeBridge.close();
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  });
+
+  const login = await rawRequest({
+    port: studio.port,
+    path: `/?auth=${studio.authToken}`,
+  });
+  const cookie = login.headers["set-cookie"]![0]!.split(";")[0]!;
+  const uiHeaders = { Cookie: cookie, "X-Vinted-UI": "1" };
+
+  await rawRequest({
+    port: studio.port,
+    method: "POST",
+    path: "/api/photos",
+    headers: { ...uiHeaders, "X-Photo-Name": "hemd.jpg" },
+    body: "IMG_HEMD",
+  });
+
+  const startRes = await rawRequest({
+    port: studio.port,
+    method: "POST",
+    path: "/api/runs/start",
+    headers: { ...uiHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify({ price: "22" }),
+  });
+  assert.equal(startRes.status, 200);
+
+  const settled = await new Promise<{
+    ui: { status: string };
+    conversation: {
+      items: Array<{
+        kind: string;
+        name?: string;
+        status?: string;
+        isError?: boolean;
+        resultSummary?: string;
+        fields?: Array<{ label: string; value: string }>;
+      }>;
+    };
+  }>((resolve, reject) => {
+    const req = http.request(
+      {
+        host: "127.0.0.1",
+        port: studio.port,
+        path: "/api/runs/events",
+        headers: { Cookie: cookie },
+      },
+      (res) => {
+        let buf = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => {
+          buf += chunk;
+          const frames = buf.split("\n\n");
+          buf = frames.pop() ?? "";
+          for (const frame of frames) {
+            const dataLine = frame
+              .split("\n")
+              .find((l) => l.startsWith("data: "));
+            if (!dataLine) continue;
+            const parsed = JSON.parse(dataLine.slice(6));
+            if (
+              parsed.ui?.status === "review" ||
+              parsed.ui?.status === "failed"
+            ) {
+              req.destroy();
+              resolve(parsed);
+            }
+          }
+        });
+      },
+    );
+    req.on("error", (err) => {
+      if ((err as NodeJS.ErrnoException).code !== "ECONNRESET") reject(err);
+    });
+    req.end();
+  });
+
+  const failedCreate = settled.conversation.items.find(
+    (it) => it.kind === "tool" && it.name === "vinted_create",
+  );
+  assert.ok(failedCreate);
+  assert.equal(failedCreate.status, "error");
+  assert.equal(failedCreate.isError, true);
+  assert.ok(
+    failedCreate.fields?.some(
+      (f) => f.label === "Titel" && f.value === "Leinenhemd Weiß",
+    ),
+  );
+  assert.ok(
+    failedCreate.fields?.some(
+      (f) =>
+        f.label === "Beschreibung" &&
+        f.value === "Luftiges Sommerhemd aus Leinen",
+    ),
+  );
+  assert.match(
+    failedCreate.resultSummary ?? "",
+    /Formular und Verbindung prüfen/,
+  );
 });
